@@ -615,11 +615,7 @@ function App() {
                 onExtensionClick={(extension, anchor) => {
                   if (!extension.popupUrl) return;
                   void run(() =>
-                    api.showExtensionPopup(
-                      extension.id,
-                      anchor.x,
-                      anchor.y,
-                    ),
+                    api.showExtensionPopup(extension.id, anchor),
                   );
                 }}
                 hasPassword={snapshot.hasPassword}
@@ -704,8 +700,8 @@ function App() {
                       run={run}
                       applySnapshot={applySnapshot}
                       pinnedIds={snapshot.data.settings.pinnedExtensions ?? []}
-                      onOpen={(extensionId) =>
-                        void run(() => api.showExtensionPopup(extensionId))
+                      onOpen={(extensionId, anchor) =>
+                        void run(() => api.showExtensionPopup(extensionId, anchor))
                       }
                     />
                   ) : section === "tabs" ? (

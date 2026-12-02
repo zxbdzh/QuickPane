@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AppSnapshot,
   BrowserExtension,
+  PopupAnchor,
   ProxyMode,
   QuickLink,
 } from "./types";
@@ -120,8 +121,8 @@ export const api = {
     invoke<void>("show_tab_menu_window", { tabId, x, y }),
   setShellExpanded: (expanded: boolean) =>
     invoke<void>("set_shell_expanded", { expanded }),
-  showExtensionPopup: (extensionId: string, x?: number, y?: number) =>
-    invoke<void>("show_extension_popup", { extensionId, x: x ?? null, y: y ?? null }),
+  showExtensionPopup: (extensionId: string, anchor: PopupAnchor) =>
+    invoke<void>("show_extension_popup", { extensionId, anchor }),
   openExtensionOptions: (extensionId: string) =>
     invoke<AppSnapshot>("open_extension_options", { extensionId }),
   toggleExtensionPin: (extensionId: string, pinned: boolean) =>

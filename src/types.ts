@@ -65,6 +65,8 @@ export type QuickLink = {
 
 export type ProxyMode = "system" | "direct" | "custom";
 
+export type PopupAnchor = Pick<DOMRectReadOnly, "left" | "top" | "right" | "bottom">;
+
 export type BrowserExtension = {
   id: string;
   name: string;

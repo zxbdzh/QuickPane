@@ -1,0 +1,52 @@
+(() => {
+  // 只给当前扩展主文档装窄消息桥，不暴露 Tauri invoke，也不把 iframe 当成面板。
+  if (window.top !== window) return;
+  const current = new URL(location.href);
+  const expected = new URL(__POPUP_URL__);
+  current.hash = expected.hash = '';
+  if (current.href !== expected.href) return;
+  let previous = '';
+  let scheduled = false;
+  function measure() {
+    scheduled = false;
+    const body = document.body;
+    if (!body) return;
+    // 根节点 scrollHeight 至少等于视口；用内容范围测量，避免只长不缩的反馈。
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    const rect = range.getBoundingClientRect();
+    const box = body.getBoundingClientRect();
+    const css = getComputedStyle(body);
+    // DOM 矩形相对视口，补回滚动偏移后才是完整内容尺寸。
+    const width = Math.ceil(Math.max(rect.right, box.right) + window.scrollX + (parseFloat(css.marginRight) || 0));
+    const height = Math.ceil(Math.max(rect.bottom, box.bottom) + window.scrollY + (parseFloat(css.marginBottom) || 0));
+    const value = JSON.stringify({ kind: 'size', width, height });
+    if (value !== previous) { previous = value; window.chrome.webview.postMessage(value); }
+  }
+  function schedule() {
+    if (!scheduled) { scheduled = true; requestAnimationFrame(measure); }
+  }
+  function ready() {
+    const style = document.createElement('style');
+    // 扩展常禁用根滚动；受工作区限制时必须仍可到达全部内容。
+    style.textContent = 'html { overflow: auto !important; width: fit-content !important; min-width: 0 !important; } body { overflow: visible !important; min-height: 0 !important; }';
+    document.documentElement.append(style);
+    const resize = new ResizeObserver(schedule);
+    let observedBody;
+    function followBody() {
+      if (observedBody !== document.body) {
+        if (observedBody) resize.unobserve(observedBody);
+        observedBody = document.body;
+        if (observedBody) resize.observe(observedBody);
+      }
+      schedule();
+    }
+    // 观察文档才能收到 body 替换；尺寸监听只保留当前节点。
+    new MutationObserver(followBody).observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+    window.addEventListener('resize', schedule);
+    document.addEventListener('load', schedule, true);
+    followBody();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, { once: true });
+  else ready();
+})();

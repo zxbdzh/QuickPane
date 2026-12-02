@@ -720,10 +720,6 @@ async fn set_extension_enabled(
     Ok(extensions::list(&app))
 }
 
-/// 扩展面板小窗最近一次显示的时刻，用于忽略创建瞬间的焦点抖动。
-static EXTENSION_POPUP_SHOWN_AT: std::sync::Mutex<Option<std::time::Instant>> =
-    std::sync::Mutex::new(None);
-
 #[tauri::command]
 async fn open_extension_options(
     app: AppHandle,
@@ -741,159 +737,217 @@ async fn open_extension_options(
 
 /// 在置顶小窗中打开扩展面板（chrome-extension:// 页面）。
 /// WebView2 没有工具栏弹出面板的宿主，用与标签页相同 WebView2 环境的独立窗口承载。
-/// x/y 为触发图标相对主窗口客户区的逻辑坐标（导航栏扩展图标锚点），缺省时锚定右上角。
+/// anchor 是触发按钮在主窗口客户区内的 CSS 矩形。
 #[tauri::command]
 async fn show_extension_popup(
     app: AppHandle,
     extension_id: String,
-    x: Option<f64>,
-    y: Option<f64>,
+    anchor: windowing::PopupAnchor,
 ) -> Result<(), String> {
     require_unlocked(&app)?;
-    extensions::ensure_loaded(&app).await?;
-    require_unlocked(&app)?;
-    let parsed = extensions::page_url(&app, &extension_id, false)?;
-    let popup_height = if extension_id == extensions::BUILTIN_ID {
-        360.0
-    } else {
-        620.0
-    };
-    let main = app
-        .get_window("main")
-        .ok_or_else(|| "主窗口不存在".to_string())?;
-    let scale = main.scale_factor().map_err(|error| error.to_string())?;
-    // 图标坐标相对客户区（inner），不能用含标题栏的 outer_position，否则面板偏移。
-    let origin = main
-        .inner_position()
-        .map_err(|error| error.to_string())?
-        .to_logical::<f64>(scale);
-    let inner = main
-        .inner_size()
-        .map_err(|error| error.to_string())?
-        .to_logical::<f64>(scale);
-    // 有锚点时对齐图标下沿（面板右缘贴图标右缘），否则锚定右上角模拟工具栏弹出。
-    let position = match (x, y) {
-        (Some(x), Some(y)) => LogicalPosition::new(
-            (origin.x + x + 24.0 - 400.0).max(origin.x + 8.0),
-            origin.y + y + 6.0,
-        ),
-        _ => LogicalPosition::new(
-            (origin.x + inner.width - 412.0).max(origin.x + 8.0),
-            origin.y + 64.0,
-        ),
-    };
+    let main = app.get_window("main").ok_or("主窗口不存在")?;
+    let placement = anchor.resolve(&main)?;
+    let lifetime = app.state::<windowing::PopupGeneration>();
+    let generation = lifetime.request();
+    #[cfg(windows)]
+    if let Err(error) = windowing::watch_popup_outside_clicks(&main, generation) {
+        // 监听失败仍允许正常打开，用户可以用 Alt+F4 或隐藏主窗收起。
+        eprintln!("扩展面板无法监听外部点击：{error}");
+    }
+    let result = async {
+        extensions::ensure_loaded(&app).await?;
+        if !windowing::popup_can_show(&app, generation) {
+            return Ok(());
+        }
+        let parsed = extensions::page_url(&app, &extension_id, false)?;
+        let popup_height = if extension_id == extensions::BUILTIN_ID {
+            360.0
+        } else {
+            620.0
+        };
 
-    if let Some(popup) = app.get_webview_window("extension-popup") {
-        // 弹窗 WebView 在被拦截导航或渲染器异常后会停留不可恢复的白屏状态，
-        // 复用旧窗口必然携带旧状态；每次销毁重建最可靠。
-        popup.destroy().map_err(|error| error.to_string())?;
-        // destroy 走事件循环异步移除；标签未释放时重建会报 already exists。
-        for _ in 0..50 {
-            if app.get_webview_window("extension-popup").is_none() {
-                break;
-            }
-            tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(20)))
+        // 尺寸和首次显示状态只属于当前窗口，不能被前一个窗口的回调覆盖。
+        let fallback_size = (400.0, popup_height);
+        let presentation = std::sync::Arc::new(std::sync::Mutex::new(
+            windowing::PopupPresentation::new(fallback_size),
+        ));
+
+        // 必须与标签页 WebView 共享数据目录和环境参数（扩展、代理），否则 WebView2
+        // 会因环境不一致而创建失败，且扩展在该窗口中不可用。
+        let (data_dir, proxy_args) = {
+            let state = app.state::<AppState>();
+            let guard = state.inner.lock().map_err(|_| "应用状态无法读取")?;
+            (
+                browser_data_dir(&app)?,
+                proxy_browser_args(
+                    &guard.data.settings.proxy_mode,
+                    &guard.data.settings.proxy_url,
+                ),
+            )
+        };
+
+        // 同一窗口标签串行替换；旧面板只有在必要校验通过后才退出。
+        static OPEN_LOCK: tauri::async_runtime::Mutex<()> =
+            tauri::async_runtime::Mutex::const_new(());
+        let _open = OPEN_LOCK.lock().await;
+        if !windowing::popup_can_show(&app, generation) || !lifetime.activate(generation) {
+            return Ok(());
+        }
+        if let Some(popup) = app.get_webview_window("extension-popup") {
+            // 弹窗 WebView 在被拦截导航或渲染器异常后会停留不可恢复的白屏状态，
+            // 复用旧窗口必然携带旧状态；每次销毁重建最可靠。
+            popup.destroy().map_err(|error| error.to_string())?;
+            // destroy 走事件循环异步移除；标签未释放时重建会报 already exists。
+            for _ in 0..50 {
+                if app.get_webview_window("extension-popup").is_none() {
+                    break;
+                }
+                tauri::async_runtime::spawn_blocking(|| {
+                    std::thread::sleep(Duration::from_millis(20))
+                })
                 .await
                 .map_err(|error| error.to_string())?;
+            }
         }
-    }
-    // 新建窗口要靠 on_page_load 显示；旧标记不清空会让回调直接跳过。
-    *EXTENSION_POPUP_SHOWN_AT
-        .lock()
-        .map_err(|_| "扩展弹窗状态异常".to_string())? = None;
-
-    // 必须与标签页 WebView 共享数据目录和环境参数（扩展、代理），否则 WebView2
-    // 会因环境不一致而创建失败，且扩展在该窗口中不可用。
-    let (data_dir, proxy_args) = {
-        let state = app.state::<AppState>();
-        let guard = state.inner.lock().map_err(|_| "应用状态无法读取")?;
-        (
-            browser_data_dir(&app)?,
-            proxy_browser_args(
-                &guard.data.settings.proxy_mode,
-                &guard.data.settings.proxy_url,
-            ),
+        let mut builder = tauri::WebviewWindowBuilder::new(
+            &app,
+            "extension-popup",
+            tauri::WebviewUrl::External(Url::parse("about:blank").unwrap()),
         )
-    };
-
-    let mut builder = tauri::WebviewWindowBuilder::new(
-        &app,
-        "extension-popup",
-        tauri::WebviewUrl::External(Url::parse("about:blank").unwrap()),
-    )
-    .title("扩展面板")
-    .inner_size(400.0, popup_height)
-    .position(position.x, position.y)
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(false)
-    .focused(true)
-    .data_directory(data_dir)
-    .browser_extensions_enabled(true);
-    if let Some(args) = &proxy_args {
-        builder = builder.additional_browser_args(args);
-    }
-    let app_for_navigation = app.clone();
-    builder = builder.on_navigation(move |url| {
-        let builtin_host =
-            extensions::page_url(&app_for_navigation, extensions::BUILTIN_ID, false).ok();
-        if builtin_host
-            .as_ref()
-            .is_some_and(|builtin| builtin.host_str() == url.host_str())
-            && (url.path().starts_with("/options/") || url.path().starts_with("/confirm/"))
-        {
-            let app = app_for_navigation.clone();
-            let url = url.to_string();
-            tauri::async_runtime::spawn(async move {
-                if require_unlocked(&app).is_ok() {
-                    let _ = create_tab(&app, Some(url), true);
-                }
-            });
-            return false;
+        .title("扩展面板")
+        .inner_size(400.0, popup_height)
+        .initialization_script(include_str!("extension-popup.js").replace(
+            "__POPUP_URL__",
+            &serde_json::to_string(parsed.as_str()).map_err(|e| e.to_string())?,
+        ))
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .data_directory(data_dir)
+        .browser_extensions_enabled(true);
+        if let Some(args) = &proxy_args {
+            builder = builder.additional_browser_args(args);
         }
-        true
-    });
-    builder = builder.on_new_window({
-        let app = app.clone();
-        move |url, _features| {
-            // WebView2 事件里同步创建窗口会死锁，交给异步命令处理。
+        let app_for_navigation = app.clone();
+        builder = builder.on_navigation(move |url| {
+            let builtin_host =
+                extensions::page_url(&app_for_navigation, extensions::BUILTIN_ID, false).ok();
+            if builtin_host
+                .as_ref()
+                .is_some_and(|builtin| builtin.host_str() == url.host_str())
+                && (url.path().starts_with("/options/") || url.path().starts_with("/confirm/"))
+            {
+                let app = app_for_navigation.clone();
+                let url = url.to_string();
+                tauri::async_runtime::spawn(async move {
+                    if require_unlocked(&app).is_ok() {
+                        let _ = create_tab(&app, Some(url), true);
+                    }
+                });
+                return false;
+            }
+            true
+        });
+        builder = builder.on_new_window({
             let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = create_tab(&app, Some(url.to_string()), true);
-            });
-            tauri::webview::NewWindowResponse::Deny
+            move |url, _features| {
+                // WebView2 事件里同步创建窗口会死锁，交给异步命令处理。
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = create_tab(&app, Some(url.to_string()), true);
+                });
+                tauri::webview::NewWindowResponse::Deny
+            }
+        });
+        let expected = parsed.clone();
+        let on_load = presentation.clone();
+        builder = builder.visible(false).on_page_load(move |popup, payload| {
+            // 扩展页脚本完成前窗口是白的；about:blank 和加载开始都不能显示。
+            let url = payload.url().as_str();
+            if payload.event() != tauri::webview::PageLoadEvent::Finished
+                || !windowing::popup_document_matches(&expected, url, url)
+            {
+                return;
+            }
+            // 与 WebMessageReceived 同在 WebView2 UI 线程，按到达顺序应用尺寸。
+            let Some(size) = on_load.lock().ok().and_then(|mut state| {
+                state.first_show_size(windowing::popup_can_show(popup.app_handle(), generation))
+            }) else {
+                return;
+            };
+            if let Err(error) = windowing::resize_extension_popup(&popup, placement, size) {
+                eprintln!("扩展面板调整大小失败：{error}");
+                let _ = popup.destroy();
+                return;
+            }
+            if windowing::popup_can_show(popup.app_handle(), generation) {
+                if let Err(error) = popup
+                    .state::<windowing::PopupGeneration>()
+                    .show(generation, &popup)
+                {
+                    eprintln!("扩展面板显示失败：{error}");
+                    let _ = popup.destroy();
+                }
+            }
+        });
+        if !windowing::popup_can_show(&app, generation) {
+            return Ok(());
         }
-    });
-    let popup_size = tauri::LogicalSize::new(400.0, popup_height);
-    builder = builder.visible(false).on_page_load(move |popup, payload| {
-        // 扩展页脚本完成前窗口是白的；about:blank 和加载开始都不能显示。
-        if payload.event() != tauri::webview::PageLoadEvent::Finished
-            || payload.url().as_str() == "about:blank"
-        {
-            return;
+        let popup = builder.build().map_err(|error| error.to_string())?;
+        let event_app = app.clone();
+        popup.on_window_event(move |event| {
+            if matches!(
+                event,
+                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed
+            ) {
+                event_app
+                    .state::<windowing::PopupGeneration>()
+                    .cancel(generation);
+            }
+        });
+        let setup = async {
+            if !lifetime.attach(generation, &popup)? {
+                return Err("扩展面板已收起".into());
+            }
+            windowing::resize_extension_popup(&popup, placement, fallback_size)?;
+            #[cfg(windows)]
+            if let Err(error) =
+                windowing::install_popup_messages(&popup, parsed.clone(), placement, presentation)
+                    .await
+            {
+                eprintln!("扩展面板将使用默认尺寸：{error}");
+            }
+            // 接管失败时终止半初始化面板，否则默认脚本框仍会裁掉按钮。
+            #[cfg(windows)]
+            windowing::install_popup_dialogs(&popup, parsed.clone(), generation)
+                .await
+                .map_err(|error| format!("无法初始化扩展面板对话框：{error}"))?;
+            extensions::load_profile(&app, popup.as_ref()).await?;
+            if !windowing::popup_can_show(&app, generation) {
+                return Err("扩展面板已收起".into());
+            }
+            // 先确认注册完成再首次导航，避免扩展页被当成不存在的资源拦截。
+            popup.navigate(parsed).map_err(|error| error.to_string())
         }
-        if EXTENSION_POPUP_SHOWN_AT
-            .lock()
-            .ok()
-            .and_then(|shown| *shown)
-            .is_some()
-        {
-            return;
+        .await;
+        if setup.is_err() {
+            let still_current = windowing::popup_can_show(&app, generation);
+            app.state::<windowing::PopupGeneration>().cancel(generation);
+            let _ = popup.destroy();
+            if !still_current {
+                return Ok(());
+            }
         }
-        if let Ok(mut shown) = EXTENSION_POPUP_SHOWN_AT.lock() {
-            *shown = Some(std::time::Instant::now());
-        }
-        // 隐藏创建时 WebView 视口停在 2×2，只改窗口尺寸不会同步页面布局。
-        let _ = popup.set_size(popup_size);
-        let _ = popup.show();
-        let _ = popup.set_focus();
-    });
-    let popup = builder.build().map_err(|error| error.to_string())?;
-    extensions::load_profile(&app, popup.as_ref()).await?;
-    // 先确认注册完成再首次导航，避免扩展页被当成不存在的资源拦截。
-    popup.navigate(parsed).map_err(|error| error.to_string())?;
-    Ok(())
+        setup
+    }
+    .await;
+    // 校验失败只撤销自己的请求，不影响仍然可收起的旧面板。
+    if result.is_err() {
+        lifetime.cancel(generation);
+    }
+    result
 }
 
 /// 固定/取消固定扩展到导航栏（仅持久化 id 列表，图标随快照刷新）。
@@ -1271,6 +1325,23 @@ fn apply_cdp_browser_env() {
     }
 }
 
+// 文件选择和下载只走 Rust；不要注入会把网页 alert/confirm 改成异步调用的脚本。
+struct NativeFileDialogs;
+
+impl tauri::plugin::Plugin<tauri::Wry> for NativeFileDialogs {
+    fn name(&self) -> &'static str {
+        "dialog"
+    }
+
+    fn initialize(
+        &mut self,
+        app: &AppHandle,
+        config: serde_json::Value,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        tauri_plugin_dialog::init().initialize(app, config)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     apply_cdp_browser_env();
@@ -1290,7 +1361,7 @@ pub fn run() {
                 .arg("--autostart")
                 .build(),
         )
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(NativeFileDialogs)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
 
@@ -1314,6 +1385,7 @@ pub fn run() {
                 .ok()
                 .and_then(|runtime| runtime.data.settings.shortcut.clone());
             app.manage(state);
+            app.manage(windowing::PopupGeneration::default());
             app.manage(UpdateState::default());
 
             install_tray(&handle).map_err(std::io::Error::other)?;
@@ -1362,16 +1434,7 @@ pub fn run() {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 resize_tabs(window.app_handle());
             }
-            WindowEvent::Focused(false) if window.label() == "extension-popup" => {
-                let settled = EXTENSION_POPUP_SHOWN_AT
-                    .lock()
-                    .ok()
-                    .and_then(|at| at.map(|instant| instant.elapsed().as_millis() > 400))
-                    .unwrap_or(true);
-                if settled {
-                    let _ = window.hide();
-                }
-            }
+            // 扩展面板由实际点外监听收起；Focused(false) 也可能只是默认脚本框接管焦点。
             _ => {}
         })
         .run(tauri::generate_context!());

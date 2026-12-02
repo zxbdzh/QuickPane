@@ -30,7 +30,7 @@ import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from "react";
 
 import type { AddressSuggestion } from "../lib/address-suggestions";
 import type { QuickSearchSource } from "../lib/quick-search";
-import type { ShellSection, BrowserExtension, TabRecord, Workspace } from "../types";
+import type { ShellSection, BrowserExtension, PopupAnchor, TabRecord, Workspace } from "../types";
 import { cn } from "../lib/utils";
 import { overlay } from "../lib/motion";
 import { Button } from "./ui/button";
@@ -63,7 +63,7 @@ function NavigationBar({ activeTab, address, onAddress, onSubmit, addressRef, su
   onOpenSection: (section: ShellSection) => void;
   onLockNow: () => void;
   pinnedExtensions: BrowserExtension[];
-  onExtensionClick: (extension: BrowserExtension, anchor: { x: number; y: number }) => void;
+  onExtensionClick: (extension: BrowserExtension, anchor: PopupAnchor) => void;
   /** 非空 = 地址栏处于动作关键字（t/b/h）单源模式。 */
   keywordSource: QuickSearchSource;
   /** 「移入工作区」目标：调用方传入当前工作区之外的选项。 */
@@ -431,7 +431,7 @@ function NavigationBar({ activeTab, address, onAddress, onSubmit, addressRef, su
             aria-label={extension.builtin ? "打开油猴脚本面板" : `打开 ${extension.name} 面板`}
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
-              onExtensionClick(extension, { x: rect.left, y: rect.bottom + 4 });
+              onExtensionClick(extension, { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
             }}
             className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
           >

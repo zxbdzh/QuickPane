@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>QuickPane 面板离线回归</title>
+<style>
+  body { width: 320px; margin: 8px; font: 14px system-ui; }
+  body[data-size="large"] { width: 640px; }
+  body[data-size="overflow"] { width: 4000px; }
+  #content { height: 100px; display: flex; align-items: end; justify-content: space-between; background: #cce8ff; }
+  [data-size="large"] #content { height: 400px; }
+  [data-size="overflow"] #content { height: 4000px; }
+  output { display: block; margin: 12px 0; }
+</style>
+<body>
+  <button data-size="small">小</button>
+  <button data-size="large">大</button>
+  <button data-size="overflow">超出工作区</button>
+  <p>
+    <button id="alert">alert</button>
+    <button id="confirm">confirm</button>
+    <button id="prompt">prompt</button>
+  </p>
+  <output id="result">尚未触发对话框</output>
+  <!-- 替换 body 用：验证尺寸测量跟随新的 body 节点 -->
+  <p><button id="replace">替换 body</button></p>
+  <div id="content"><span>底部左侧</span><span>底部右侧</span></div>
+  <script src="popup.js"></script>
+</body>
+</html>

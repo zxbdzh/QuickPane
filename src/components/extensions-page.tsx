@@ -2,7 +2,7 @@ import { LoaderCircle, Pin, PinOff, Plus, Puzzle, SquareArrowOutUpRight, X } fro
 import { useEffect, useState } from "react";
 
 import { api } from "../api";
-import type { AppSnapshot, BrowserExtension } from "../types";
+import type { AppSnapshot, BrowserExtension, PopupAnchor } from "../types";
 import { cn } from "../lib/utils";
 import {
   AlertDialog,
@@ -20,7 +20,7 @@ import { Switch } from "./ui/switch";
 /** 扩展管理页：安装/启停/卸载/固定未打包的 Chrome/Edge 扩展。 */
 function ExtensionsPage({ run, onOpen, pinnedIds, applySnapshot }: {
   run: <T>(action: () => Promise<T>) => Promise<T | undefined>;
-  onOpen: (extensionId: string) => void;
+  onOpen: (extensionId: string, anchor: PopupAnchor) => void;
   pinnedIds: string[];
   applySnapshot: (value: AppSnapshot) => void;
 }) {
@@ -129,9 +129,14 @@ function ExtensionsPage({ run, onOpen, pinnedIds, applySnapshot }: {
                   aria-label={`打开 ${extension.name} 面板`}
                   title={extension.builtin ? "打开油猴脚本管理" : "在小窗中打开扩展面板"}
                   className="shrink-0 text-primary hover:bg-soft hover:text-primary"
-                  onClick={() => extension.builtin
-                    ? void run(() => api.openExtensionOptions(extension.id)).then(next => { if (next) applySnapshot(next); })
-                    : onOpen(extension.id)}
+                  onClick={(event) => {
+                    if (extension.builtin) {
+                      void run(() => api.openExtensionOptions(extension.id)).then(next => { if (next) applySnapshot(next); });
+                    } else {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      onOpen(extension.id, { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+                    }
+                  }}
                 >
                   <SquareArrowOutUpRight className="size-4" />{extension.builtin ? "管理脚本" : "打开面板"}
                 </Button>
