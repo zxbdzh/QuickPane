@@ -5,6 +5,19 @@
   const expected = new URL(__POPUP_URL__);
   current.hash = expected.hash = '';
   if (current.href !== expected.href) return;
+  const tabs = window.chrome?.tabs;
+  if (typeof tabs?.query === 'function') {
+    const query = tabs.query;
+    tabs.query = function (options, ...args) {
+      // WebView2 把面板当作独立窗口；仍由原生查询处理权限和其它筛选，避免误选历史网页。
+      if (options?.active === true && options.currentWindow === true
+          && options.windowId === undefined && options.lastFocusedWindow !== false) {
+        const { currentWindow, ...filters } = options;
+        options = { ...filters, lastFocusedWindow: true };
+      }
+      return query.call(tabs, options, ...args);
+    };
+  }
   let previous = '';
   let scheduled = false;
   function measure() {
