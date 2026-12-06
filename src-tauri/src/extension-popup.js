@@ -42,7 +42,9 @@
   function ready() {
     const style = document.createElement('style');
     // 扩展常禁用根滚动；受工作区限制时必须仍可到达全部内容。
-    style.textContent = 'html { overflow: auto !important; width: fit-content !important; min-width: 0 !important; } body { overflow: visible !important; min-height: 0 !important; }';
+    // 不覆盖 html 宽度：fit-content 对中文取最小可断行宽度，会把弹窗压成窄缝；
+    // 保留扩展自己的宽度，未设时用初始视口宽度（400px）自然折行。
+    style.textContent = 'html { overflow: auto !important; } body { overflow: visible !important; min-height: 0 !important; }';
     document.documentElement.append(style);
     const resize = new ResizeObserver(schedule);
     let observedBody;
