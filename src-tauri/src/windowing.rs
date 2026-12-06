@@ -764,17 +764,63 @@ pub fn resize_extension_popup(
         monitor.scale_factor(),
     )
     .ok_or("无效面板尺寸")?;
-    let position = tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32);
-    let size = tauri::PhysicalSize::new(w.round() as u32, h.round() as u32);
-    // WebviewWindow::set_size/set_position 改的是窗口内 WebView 控件的 bounds，不是窗口；
-    // 用它会让客户区比目标小一圈（实测少 16×9），内容被挤出滚动条。必须走窗口对象。
-    if let Some(window) = popup.app_handle().get_window(popup.label()) {
-        window.set_position(position).map_err(|e| e.to_string())?;
-        return window.set_size(size).map_err(|e| e.to_string());
+    let (x, y) = (x.round() as i32, y.round() as i32);
+    let (width, height) = (w.round() as u32, h.round() as u32);
+    #[cfg(windows)]
+    {
+        return apply_popup_bounds(popup, x, y, width, height);
     }
-    // 窗口句柄尚未注册时退回控件尺寸，至少保证面板可见。
-    popup.set_position(position).map_err(|e| e.to_string())?;
-    popup.set_size(size).map_err(|e| e.to_string())
+    #[cfg(not(windows))]
+    {
+        popup
+            .set_position(tauri::PhysicalPosition::new(x, y))
+            .map_err(|e| e.to_string())?;
+        popup
+            .set_size(tauri::PhysicalSize::new(width, height))
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// 按目标客户区尺寸摆放弹窗。
+///
+/// set_inner_size 依赖 AdjustWindowRect 按窗口样式推算边框，无边框窗口会被算成零，
+/// 实际 DWM 仍保留一圈不可见边框，客户区比目标小（实测少 24×14 物理像素），
+/// 固定宽度的扩展页面因此多出一条横向滚动条。这里直接量出当前边框再加到外框上。
+#[cfg(windows)]
+fn apply_popup_bounds(
+    popup: &tauri::WebviewWindow,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    use windows::Win32::{
+        Foundation::{HWND, RECT},
+        UI::WindowsAndMessaging::{
+            GetClientRect, GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+        },
+    };
+    let hwnd = HWND(popup.hwnd().map_err(|e| e.to_string())?.0 as *mut _);
+    let mut outer = RECT::default();
+    let mut client = RECT::default();
+    unsafe {
+        GetWindowRect(hwnd, &mut outer).map_err(|e| e.to_string())?;
+        GetClientRect(hwnd, &mut client).map_err(|e| e.to_string())?;
+    }
+    let frame_width = (outer.right - outer.left) - (client.right - client.left);
+    let frame_height = (outer.bottom - outer.top) - (client.bottom - client.top);
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            width as i32 + frame_width,
+            height as i32 + frame_height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    }
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]

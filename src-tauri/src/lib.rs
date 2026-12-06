@@ -760,21 +760,14 @@ async fn show_extension_popup(
             return Ok(());
         }
         let parsed = extensions::page_url(&app, &extension_id, false)?;
-        let popup_height = if extension_id == extensions::BUILTIN_ID {
-            360.0
-        } else {
-            600.0
-        };
-
         // Chrome 给扩展弹窗的排版上限是 800×600：先按上限排版，测到内容尺寸后再收缩。
         // 初始视口若比扩展自己设计的宽度（常见 320–480）还窄，中文折行和网格列宽会
         // 按错误宽度定型，事后测量找不回真实宽度。
         let layout_size = (800.0, 600.0);
         // 尺寸和首次显示状态只属于当前窗口，不能被前一个窗口的回调覆盖。
-        // 兜底尺寸只在注入脚本没报回测量值时使用（面板显示不出来比尺寸不准更糟）。
-        let fallback_size = (400.0, popup_height);
+        // 首次显示若还没收到测量，也按排版尺寸显示：退回 400 宽会让页面重新按窄视口排版。
         let presentation = std::sync::Arc::new(std::sync::Mutex::new(
-            windowing::PopupPresentation::new(fallback_size),
+            windowing::PopupPresentation::new(layout_size),
         ));
 
         // 必须与标签页 WebView 共享数据目录和环境参数（扩展、代理），否则 WebView2

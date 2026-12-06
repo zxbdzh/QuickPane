@@ -32,8 +32,10 @@
     const css = getComputedStyle(body);
     // body 的滚动尺寸包含溢出内容，又不会像根节点那样至少等于视口宽度（宽视口下
     // 根节点会把尺寸锁在视口值，面板永远缩不回扩展的真实宽度）。
-    const width = Math.ceil(Math.max(rect.right, box.right, body.scrollWidth) + window.scrollX + (parseFloat(css.marginRight) || 0));
-    const height = Math.ceil(Math.max(rect.bottom, box.bottom, body.scrollHeight) + window.scrollY + (parseFloat(css.marginBottom) || 0));
+    // 末尾留 2px：测量值取整后若恰好等于视口，内容会差一点点又触发滚动条，
+    // 滚动条再占掉宽度，横向纵向互相挤成两条。
+    const width = Math.ceil(Math.max(rect.right, box.right, body.scrollWidth) + window.scrollX + (parseFloat(css.marginRight) || 0)) + 2;
+    const height = Math.ceil(Math.max(rect.bottom, box.bottom, body.scrollHeight) + window.scrollY + (parseFloat(css.marginBottom) || 0)) + 2;
     const value = JSON.stringify({ kind: 'size', width, height });
     if (value !== previous) { previous = value; window.chrome.webview.postMessage(value); }
   }

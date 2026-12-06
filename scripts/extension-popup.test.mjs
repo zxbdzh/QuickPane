@@ -100,16 +100,16 @@ test('扩展面板尺寸会随内容增减，滚动不会改变测量结果', ()
   popup.update(1600, 1900, 500, 600);
   popup.update(248, 188);
   assert.deepEqual(popup.messages, [
-    { kind: 'size', width: 256, height: 196 },
-    { kind: 'size', width: 1608, height: 1908 },
-    { kind: 'size', width: 256, height: 196 },
+    { kind: 'size', width: 258, height: 198 },
+    { kind: 'size', width: 1610, height: 1910 },
+    { kind: 'size', width: 258, height: 198 },
   ]);
 });
 
 test('body 溢出内容计入尺寸，视口再宽也不会把面板锁在视口值', () => {
   const popup = openDocument();
   popup.setScroll(400, 300);
-  assert.deepEqual(popup.messages.at(-1), { kind: 'size', width: 408, height: 308 });
+  assert.deepEqual(popup.messages.at(-1), { kind: 'size', width: 410, height: 310 });
 });
 
 test('替换 body 后持续测量，且不再观察已经脱离文档的 body', () => {
@@ -118,9 +118,9 @@ test('替换 body 后持续测量，且不再观察已经脱离文档的 body', 
   popup.resizeBody(700, 390);
   popup.replaceBody(560, 310);
   assert.deepEqual(popup.messages.slice(1), [
-    { kind: 'size', width: 488, height: 298 },
-    { kind: 'size', width: 708, height: 398 },
-    { kind: 'size', width: 568, height: 318 },
+    { kind: 'size', width: 490, height: 300 },
+    { kind: 'size', width: 710, height: 400 },
+    { kind: 'size', width: 570, height: 320 },
   ]);
   assert.equal(popup.observedBodyCount, 1);
 });
