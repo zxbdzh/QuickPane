@@ -764,15 +764,17 @@ pub fn resize_extension_popup(
         monitor.scale_factor(),
     )
     .ok_or("无效面板尺寸")?;
-    popup
-        .set_position(tauri::PhysicalPosition::new(
-            x.round() as i32,
-            y.round() as i32,
-        ))
-        .map_err(|e| e.to_string())?;
-    popup
-        .set_size(tauri::PhysicalSize::new(w.round() as u32, h.round() as u32))
-        .map_err(|e| e.to_string())
+    let position = tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32);
+    let size = tauri::PhysicalSize::new(w.round() as u32, h.round() as u32);
+    // WebviewWindow::set_size/set_position 改的是窗口内 WebView 控件的 bounds，不是窗口；
+    // 用它会让客户区比目标小一圈（实测少 16×9），内容被挤出滚动条。必须走窗口对象。
+    if let Some(window) = popup.app_handle().get_window(popup.label()) {
+        window.set_position(position).map_err(|e| e.to_string())?;
+        return window.set_size(size).map_err(|e| e.to_string());
+    }
+    // 窗口句柄尚未注册时退回控件尺寸，至少保证面板可见。
+    popup.set_position(position).map_err(|e| e.to_string())?;
+    popup.set_size(size).map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
