@@ -27,13 +27,18 @@ function openDocument({ href = popupUrl, child = false, tabs } = {}) {
   let resized;
   const observed = new Set();
   let size = { right: 248, bottom: 188 };
+  let scrollWidth = 240;
+  let scrollHeight = 180;
   const body = {
     style, offsetWidth: 240, offsetHeight: 180,
+    get scrollWidth() { return scrollWidth; },
+    get scrollHeight() { return scrollHeight; },
     getBoundingClientRect: () => ({ right: 248 - window.scrollX, bottom: 188 - window.scrollY }),
   };
   const document = {
     body, readyState: 'complete',
-    documentElement: { style, append() {}, scrollWidth: 240, scrollHeight: 180 },
+    // 根节点尺寸至少等于视口：故意给大值，确保测量不会拿它当内容宽度。
+    documentElement: { style, append() {}, scrollWidth: 800, scrollHeight: 600 },
     createRange: () => ({
       selectNodeContents() {},
       getBoundingClientRect: () => ({ right: size.right - window.scrollX, bottom: size.bottom - window.scrollY }),
@@ -72,6 +77,13 @@ function openDocument({ href = popupUrl, child = false, tabs } = {}) {
       flush();
     },
     get observedBodyCount() { return observed.size; },
+    // 模拟 body 内溢出内容撑大滚动尺寸。
+    setScroll(width, height) {
+      scrollWidth = width;
+      scrollHeight = height;
+      changed();
+      flush();
+    },
     update(right, bottom, scrollX = 0, scrollY = 0) {
       size = { right, bottom };
       window.scrollX = scrollX;
@@ -92,6 +104,12 @@ test('扩展面板尺寸会随内容增减，滚动不会改变测量结果', ()
     { kind: 'size', width: 1608, height: 1908 },
     { kind: 'size', width: 256, height: 196 },
   ]);
+});
+
+test('body 溢出内容计入尺寸，视口再宽也不会把面板锁在视口值', () => {
+  const popup = openDocument();
+  popup.setScroll(400, 300);
+  assert.deepEqual(popup.messages.at(-1), { kind: 'size', width: 408, height: 308 });
 });
 
 test('替换 body 后持续测量，且不再观察已经脱离文档的 body', () => {

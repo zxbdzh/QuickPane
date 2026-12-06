@@ -763,10 +763,15 @@ async fn show_extension_popup(
         let popup_height = if extension_id == extensions::BUILTIN_ID {
             360.0
         } else {
-            620.0
+            600.0
         };
 
+        // Chrome 给扩展弹窗的排版上限是 800×600：先按上限排版，测到内容尺寸后再收缩。
+        // 初始视口若比扩展自己设计的宽度（常见 320–480）还窄，中文折行和网格列宽会
+        // 按错误宽度定型，事后测量找不回真实宽度。
+        let layout_size = (800.0, 600.0);
         // 尺寸和首次显示状态只属于当前窗口，不能被前一个窗口的回调覆盖。
+        // 兜底尺寸只在注入脚本没报回测量值时使用（面板显示不出来比尺寸不准更糟）。
         let fallback_size = (400.0, popup_height);
         let presentation = std::sync::Arc::new(std::sync::Mutex::new(
             windowing::PopupPresentation::new(fallback_size),
@@ -815,7 +820,7 @@ async fn show_extension_popup(
             tauri::WebviewUrl::External(Url::parse("about:blank").unwrap()),
         )
         .title("扩展面板")
-        .inner_size(400.0, popup_height)
+        .inner_size(layout_size.0, layout_size.1)
         .initialization_script(include_str!("extension-popup.js").replace(
             "__POPUP_URL__",
             &serde_json::to_string(parsed.as_str()).map_err(|e| e.to_string())?,
@@ -911,7 +916,7 @@ async fn show_extension_popup(
             if !lifetime.attach(generation, &popup)? {
                 return Err("扩展面板已收起".into());
             }
-            windowing::resize_extension_popup(&popup, placement, fallback_size)?;
+            windowing::resize_extension_popup(&popup, placement, layout_size)?;
             #[cfg(windows)]
             if let Err(error) =
                 windowing::install_popup_messages(&popup, parsed.clone(), placement, presentation)

@@ -30,9 +30,10 @@
     const rect = range.getBoundingClientRect();
     const box = body.getBoundingClientRect();
     const css = getComputedStyle(body);
-    // DOM 矩形只到视口，溢出部分（长 token、不折行文本）要靠 scrollWidth/scrollHeight 补上。
-    const width = Math.ceil(Math.max(rect.right, box.right, document.documentElement.scrollWidth) + window.scrollX + (parseFloat(css.marginRight) || 0));
-    const height = Math.ceil(Math.max(rect.bottom, box.bottom, document.documentElement.scrollHeight) + window.scrollY + (parseFloat(css.marginBottom) || 0));
+    // body 的滚动尺寸包含溢出内容，又不会像根节点那样至少等于视口宽度（宽视口下
+    // 根节点会把尺寸锁在视口值，面板永远缩不回扩展的真实宽度）。
+    const width = Math.ceil(Math.max(rect.right, box.right, body.scrollWidth) + window.scrollX + (parseFloat(css.marginRight) || 0));
+    const height = Math.ceil(Math.max(rect.bottom, box.bottom, body.scrollHeight) + window.scrollY + (parseFloat(css.marginBottom) || 0));
     const value = JSON.stringify({ kind: 'size', width, height });
     if (value !== previous) { previous = value; window.chrome.webview.postMessage(value); }
   }
