@@ -33,7 +33,7 @@ function openDocument({ href = popupUrl, child = false, tabs } = {}) {
   };
   const document = {
     body, readyState: 'complete',
-    documentElement: { style, append() {} },
+    documentElement: { style, append() {}, scrollWidth: 240, scrollHeight: 180 },
     createRange: () => ({
       selectNodeContents() {},
       getBoundingClientRect: () => ({ right: size.right - window.scrollX, bottom: size.bottom - window.scrollY }),
