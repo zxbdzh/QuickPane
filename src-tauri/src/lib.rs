@@ -887,6 +887,9 @@ async fn show_extension_popup(
                 {
                     eprintln!("扩展面板显示失败：{error}");
                     let _ = popup.destroy();
+                } else {
+                    // 隐藏期的尺寸消息被忽略；首显后明确请求重发，不能被脚本的去重吞掉。
+                    let _ = popup.eval("window.dispatchEvent(new Event('quickpane-popup-measure'))");
                 }
             }
         });

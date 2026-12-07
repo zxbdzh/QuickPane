@@ -10,8 +10,9 @@ const script = readFileSync(new URL('../src-tauri/src/extension-popup.js', impor
 function openDocument({ href = popupUrl, child = false, tabs } = {}) {
   const messages = [];
   const frames = [];
+  const listeners = new Map();
   const window = {
-    addEventListener() {},
+    addEventListener(name, callback) { listeners.set(name, callback); },
     chrome: { tabs, webview: { postMessage(message) {
       // Wry 先读取 WebView2 消息，非字符串会让它返回错误。
       assert.equal(typeof message, 'string');
@@ -26,22 +27,24 @@ function openDocument({ href = popupUrl, child = false, tabs } = {}) {
   let mutationTarget;
   let resized;
   const observed = new Set();
+  const styles = [];
   let size = { right: 248, bottom: 188 };
+  let contentRange;
   let scrollWidth = 240;
   let scrollHeight = 180;
   const body = {
     style, offsetWidth: 240, offsetHeight: 180,
     get scrollWidth() { return scrollWidth; },
     get scrollHeight() { return scrollHeight; },
-    getBoundingClientRect: () => ({ right: 248 - window.scrollX, bottom: 188 - window.scrollY }),
+    getBoundingClientRect: () => ({ left: 8 - window.scrollX, top: 8 - window.scrollY, right: size.right - window.scrollX, bottom: size.bottom - window.scrollY }),
   };
   const document = {
     body, readyState: 'complete',
     // 根节点尺寸至少等于视口：故意给大值，确保测量不会拿它当内容宽度。
-    documentElement: { style, append() {}, scrollWidth: 800, scrollHeight: 600 },
+    documentElement: { style, append(node) { styles.push(node.textContent); }, scrollWidth: 800, scrollHeight: 600 },
     createRange: () => ({
       selectNodeContents() {},
-      getBoundingClientRect: () => ({ right: size.right - window.scrollX, bottom: size.bottom - window.scrollY }),
+      getBoundingClientRect: () => ({ right: (contentRange ?? size).right - window.scrollX, bottom: (contentRange ?? size).bottom - window.scrollY }),
     }),
     createElement: () => ({}),
     addEventListener() {},
@@ -65,6 +68,16 @@ function openDocument({ href = popupUrl, child = false, tabs } = {}) {
   flush();
   return {
     messages,
+    styles,
+    requestMeasure() {
+      listeners.get('quickpane-popup-measure')?.();
+      flush();
+    },
+    setClippedRange(right, bottom) {
+      contentRange = { right, bottom };
+      changed();
+      flush();
+    },
     replaceBody(right, bottom) {
       document.body = { ...body };
       size = { right, bottom };
@@ -100,16 +113,40 @@ test('扩展面板尺寸会随内容增减，滚动不会改变测量结果', ()
   popup.update(1600, 1900, 500, 600);
   popup.update(248, 188);
   assert.deepEqual(popup.messages, [
-    { kind: 'size', width: 258, height: 198 },
-    { kind: 'size', width: 1610, height: 1910 },
-    { kind: 'size', width: 258, height: 198 },
+    { kind: 'size', width: 256, height: 196 },
+    { kind: 'size', width: 1608, height: 1908 },
+    { kind: 'size', width: 256, height: 196 },
   ]);
+});
+
+test('首显请求会重发相同尺寸，普通观察仍去重', () => {
+  const popup = openDocument();
+  popup.update(248, 188);
+  assert.equal(popup.messages.length, 1);
+  popup.requestMeasure();
+  assert.equal(popup.messages.length, 2);
+  assert.deepEqual(popup.messages[0], popup.messages[1]);
+  popup.update(248, 188);
+  assert.equal(popup.messages.length, 2);
 });
 
 test('body 溢出内容计入尺寸，视口再宽也不会把面板锁在视口值', () => {
   const popup = openDocument();
   popup.setScroll(400, 300);
-  assert.deepEqual(popup.messages.at(-1), { kind: 'size', width: 410, height: 310 });
+  assert.deepEqual(popup.messages.at(-1), { kind: 'size', width: 416, height: 316 });
+});
+
+test('不覆盖扩展预留给列表的最小高度', () => {
+  assert.doesNotMatch(openDocument().styles.join(''), /min-height\s*:/);
+});
+
+test('内部滚动列表的裁剪外内容不扩大弹窗，匹配视口时不会逐次长高', () => {
+  const popup = openDocument();
+  popup.update(480, 600);
+  popup.setClippedRange(480, 1200);
+  assert.deepEqual(popup.messages.at(-1), { kind: 'size', width: 488, height: 608 });
+  popup.requestMeasure();
+  assert.deepEqual(popup.messages.at(-1), { kind: 'size', width: 488, height: 608 });
 });
 
 test('替换 body 后持续测量，且不再观察已经脱离文档的 body', () => {
@@ -118,9 +155,9 @@ test('替换 body 后持续测量，且不再观察已经脱离文档的 body', 
   popup.resizeBody(700, 390);
   popup.replaceBody(560, 310);
   assert.deepEqual(popup.messages.slice(1), [
-    { kind: 'size', width: 490, height: 300 },
-    { kind: 'size', width: 710, height: 400 },
-    { kind: 'size', width: 570, height: 320 },
+    { kind: 'size', width: 488, height: 298 },
+    { kind: 'size', width: 708, height: 398 },
+    { kind: 'size', width: 568, height: 318 },
   ]);
   assert.equal(popup.observedBodyCount, 1);
 });

@@ -620,20 +620,19 @@ pub fn popup_can_show(app: &AppHandle, generation: u64) -> bool {
 }
 
 pub struct PopupPresentation {
-    // 首次显示前仅保存最新测量；显示后直接应用，不再回退到缺省尺寸。
-    pending_size: Option<(f64, f64)>,
+    // 加载期样式和内容尚未到齐，不能让过渡尺寸影响首显排版；显示后再接受测量。
+    first_show: Option<(f64, f64)>,
 }
 
 impl PopupPresentation {
     pub fn new(fallback: (f64, f64)) -> Self {
         Self {
-            pending_size: Some(fallback),
+            first_show: Some(fallback),
         }
     }
 
     fn measure(&mut self, size: (f64, f64)) -> Option<(f64, f64)> {
-        if let Some(pending) = &mut self.pending_size {
-            *pending = size;
+        if self.first_show.is_some() {
             None
         } else {
             Some(size)
@@ -641,7 +640,7 @@ impl PopupPresentation {
     }
 
     pub fn first_show_size(&mut self, eligible: bool) -> Option<(f64, f64)> {
-        self.pending_size.take().filter(|_| eligible)
+        self.first_show.take().filter(|_| eligible)
     }
 }
 
@@ -795,7 +794,8 @@ fn apply_popup_bounds(
     height: u32,
 ) -> Result<(), String> {
     use windows::Win32::{
-        Foundation::{HWND, RECT},
+        Foundation::{HWND, POINT, RECT},
+        Graphics::Gdi::ClientToScreen,
         UI::WindowsAndMessaging::{
             GetClientRect, GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
         },
@@ -803,18 +803,25 @@ fn apply_popup_bounds(
     let hwnd = HWND(popup.hwnd().map_err(|e| e.to_string())?.0 as *mut _);
     let mut outer = RECT::default();
     let mut client = RECT::default();
+    let mut client_origin = POINT::default();
     unsafe {
         GetWindowRect(hwnd, &mut outer).map_err(|e| e.to_string())?;
         GetClientRect(hwnd, &mut client).map_err(|e| e.to_string())?;
+        ClientToScreen(hwnd, &mut client_origin)
+            .ok()
+            .map_err(|e| e.to_string())?;
     }
     let frame_width = (outer.right - outer.left) - (client.right - client.left);
     let frame_height = (outer.bottom - outer.top) - (client.bottom - client.top);
+    // 调用方给的是客户区左上角：外框要往左/上退掉边框，否则整窗会按边框宽度右移下移。
+    let frame_left = client_origin.x - outer.left;
+    let frame_top = client_origin.y - outer.top;
     unsafe {
         SetWindowPos(
             hwnd,
             None,
-            x,
-            y,
+            x - frame_left,
+            y - frame_top,
             width as i32 + frame_width,
             height as i32 + frame_height,
             SWP_NOZORDER | SWP_NOACTIVATE,
@@ -1411,12 +1418,12 @@ mod popup_tests {
     use super::*;
 
     #[test]
-    fn popup_first_show_uses_early_measurement_and_does_not_show_again() {
-        let fallback = (400.0, 620.0);
+    fn popup_first_show_preserves_layout_and_does_not_show_again() {
+        let fallback = (800.0, 600.0);
         let mut popup = PopupPresentation::new(fallback);
-        popup.measure((240.0, 180.0));
-        assert_eq!(popup.first_show_size(true), Some((240.0, 180.0)));
-        popup.measure((330.0, 210.0));
+        assert_eq!(popup.measure((240.0, 180.0)), None);
+        assert_eq!(popup.first_show_size(true), Some(fallback));
+        assert_eq!(popup.measure((330.0, 210.0)), Some((330.0, 210.0)));
         assert_eq!(popup.first_show_size(true), None);
         assert_eq!(
             PopupPresentation::new(fallback).first_show_size(true),
