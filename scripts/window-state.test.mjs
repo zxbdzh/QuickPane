@@ -36,7 +36,9 @@ test("新建扩展面板必须等扩展页加载完成后再显示", () => {
   assert.match(popup, /PageLoadEvent::Finished/);
   assert.match(popup, /let url = payload\.url\(\)\.as_str\(\)/);
   assert.match(popup, /!windowing::popup_document_matches\(&expected, url, url\)/);
-  assert.match(popup, /first_show_size\(windowing::popup_can_show\(popup\.app_handle\(\), generation\)\)[\s\S]*?\.show\(generation, &popup\)/);
+  // 首显逻辑收进 windowing：加载完成回调只负责测量与请求显示，尺寸与存活校验在状态机里。
+  assert.match(popup, /windowing::show_prepared_popup\(/);
+  assert.match(windowing, /first_show_size\(eligible\)[\s\S]*?\.show\(generation, popup\)/);
 });
 
 test("无法监听点外时仍导航到扩展页，必要配置失败则清理窗口", () => {

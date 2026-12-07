@@ -6,6 +6,15 @@
   current.hash = expected.hash = '';
   if (current.href !== expected.href) return;
   const tabs = window.chrome?.tabs;
+  // Chromium 的扩展 action popup 不属于任何标签页：chrome.tabs.getCurrent() 返回 undefined。
+  // WebView2 把面板放进独立 WebviewWindow，该 API 可能返回 tab 或抛错；扩展（如 Bitwarden）
+  // 据此误判为标签页环境，跳过自身的 popup 宽度设置，导致面板一直撑满窗口。
+  if (typeof tabs?.getCurrent === 'function') {
+    tabs.getCurrent = function (callback) {
+      if (typeof callback === 'function') { callback(undefined); return; }
+      return Promise.resolve(undefined);
+    };
+  }
   if (typeof tabs?.query === 'function') {
     const query = tabs.query;
     tabs.query = function (options, ...args) {

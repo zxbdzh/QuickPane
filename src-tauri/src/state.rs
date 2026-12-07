@@ -153,6 +153,22 @@ impl SessionSnapshotRecord {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PopupSize {
+    pub width: f64,
+    pub height: f64,
+}
+
+impl PopupSize {
+    pub fn valid(self) -> bool {
+        self.width.is_finite()
+            && self.height.is_finite()
+            && (120.0..=16384.0).contains(&self.width)
+            && (60.0..=16384.0).contains(&self.height)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -173,6 +189,8 @@ pub struct Settings {
     pub proxy_url: String,
     /// 固定到导航栏的扩展 id（Extensions/ 下的文件夹名）。
     pub pinned_extensions: Vec<String>,
+    /// 每个本地扩展独立保存用户拖出的逻辑客户区尺寸，不保存跨显示器易失效的坐标。
+    pub extension_popup_sizes: std::collections::HashMap<String, PopupSize>,
     /// 标签休眠阈值（分钟）：0 关闭，仅暂停媒体；后台标签超时后释放 WebView。
     pub tab_hibernation_minutes: u32,
 }
@@ -197,6 +215,7 @@ impl Default for Settings {
             proxy_mode: "system".into(),
             proxy_url: String::new(),
             pinned_extensions: Vec::new(),
+            extension_popup_sizes: std::collections::HashMap::new(),
             tab_hibernation_minutes: DEFAULT_TAB_HIBERNATION_MINUTES,
         }
     }

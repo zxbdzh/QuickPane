@@ -125,6 +125,8 @@ export const api = {
     invoke<void>("show_extension_popup", { extensionId, anchor }),
   openExtensionOptions: (extensionId: string) =>
     invoke<AppSnapshot>("open_extension_options", { extensionId }),
+  resetExtensionPopupSize: (extensionId: string) =>
+    invoke<AppSnapshot>("reset_extension_popup_size", { extensionId }),
   toggleExtensionPin: (extensionId: string, pinned: boolean) =>
     invoke<AppSnapshot>("toggle_extension_pin", { extensionId, pinned }),
   checkUpdate: () => invoke<UpdateInfo | null>("check_update"),

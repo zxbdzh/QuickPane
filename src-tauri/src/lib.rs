@@ -1,5 +1,7 @@
 mod browser;
 mod extensions;
+#[cfg(windows)]
+mod popup_resize;
 mod session_snapshot;
 mod state;
 mod windowing;
@@ -507,7 +509,9 @@ async fn update_settings(
         if let Err(error) = recreate_tab_webviews(&app).await {
             // 尽量恢复可持久化设置和自启动；WebView 重建本身仍可能受环境影响。
             let _ = state.mutate(|runtime| {
+                let popup_sizes = std::mem::take(&mut runtime.data.settings.extension_popup_sizes);
                 runtime.data.settings = previous_settings.clone();
+                runtime.data.settings.extension_popup_sizes = popup_sizes;
             });
             if update.autostart != previous_settings.autostart {
                 let _ = if previous_settings.autostart {
@@ -695,6 +699,9 @@ async fn remove_extension(
     extensions::check_id(&extension_id)?;
     extensions::update_runtime(&app, &extension_id, None).await?;
     extensions::remove(&app, &extension_id)?;
+    app.state::<AppState>().mutate(|runtime| {
+        runtime.data.settings.extension_popup_sizes.remove(&extension_id);
+    })?;
     require_unlocked(&app)?;
     recreate_tab_webviews(&app).await?;
     Ok(extensions::list(&app))
@@ -763,11 +770,24 @@ async fn show_extension_popup(
         // Chrome 给扩展弹窗的排版上限是 800×600：先按上限排版，测到内容尺寸后再收缩。
         // 初始视口若比扩展自己设计的宽度（常见 320–480）还窄，中文折行和网格列宽会
         // 按错误宽度定型，事后测量找不回真实宽度。
-        let layout_size = (800.0, 600.0);
-        // 尺寸和首次显示状态只属于当前窗口，不能被前一个窗口的回调覆盖。
-        // 首次显示若还没收到测量，也按排版尺寸显示：退回 400 宽会让页面重新按窄视口排版。
+        let remembered = app
+            .state::<AppState>()
+            .inner
+            .lock()
+            .map_err(|_| "应用状态无法读取")?
+            .data
+            .settings
+            .extension_popup_sizes
+            .get(&extension_id)
+            .copied()
+            .filter(|size| size.valid());
+        let manual = remembered.is_some();
+        let layout_size = remembered
+            .map(|size| (size.width, size.height))
+            .unwrap_or((800.0, 600.0));
+        // 每次打开重新按当前按钮定位；小屏裁剪只影响窗口，不回写记忆尺寸。
         let presentation = std::sync::Arc::new(std::sync::Mutex::new(
-            windowing::PopupPresentation::new(layout_size),
+            windowing::PopupPresentation::new(layout_size, manual),
         ));
 
         // 必须与标签页 WebView 共享数据目录和环境参数（扩展、代理），否则 WebView2
@@ -821,7 +841,7 @@ async fn show_extension_popup(
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(false)
+        .resizable(true)
         .focused(false)
         .data_directory(data_dir)
         .browser_extensions_enabled(true);
@@ -869,29 +889,20 @@ async fn show_extension_popup(
             {
                 return;
             }
-            // 与 WebMessageReceived 同在 WebView2 UI 线程，按到达顺序应用尺寸。
-            let Some(size) = on_load.lock().ok().and_then(|mut state| {
-                state.first_show_size(windowing::popup_can_show(popup.app_handle(), generation))
-            }) else {
-                return;
-            };
-            if let Err(error) = windowing::resize_extension_popup(&popup, placement, size) {
-                eprintln!("扩展面板调整大小失败：{error}");
-                let _ = popup.destroy();
-                return;
+            if let Ok(mut state) = on_load.lock() {
+                state.loaded();
             }
-            if windowing::popup_can_show(popup.app_handle(), generation) {
-                if let Err(error) = popup
-                    .state::<windowing::PopupGeneration>()
-                    .show(generation, &popup)
-                {
-                    eprintln!("扩展面板显示失败：{error}");
-                    let _ = popup.destroy();
-                } else {
-                    // 隐藏期的尺寸消息被忽略；首显后明确请求重发，不能被脚本的去重吞掉。
-                    let _ = popup.eval("window.dispatchEvent(new Event('quickpane-popup-measure'))");
-                }
-            }
+            // load 之后再量一帧，优先采用完整样式下的尺寸；脚本没响应时短等后兜底。
+            let _ = popup.eval("window.dispatchEvent(new Event('quickpane-popup-measure'))");
+            let fallback_popup = popup.clone();
+            let fallback_state = on_load.clone();
+            tauri::async_runtime::spawn(async move {
+                tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(250))).await.ok();
+                let target = fallback_popup.clone();
+                let _ = fallback_popup.run_on_main_thread(move || {
+                    windowing::show_prepared_popup(&target, placement, generation, &fallback_state);
+                });
+            });
         });
         if !windowing::popup_can_show(&app, generation) {
             return Ok(());
@@ -912,10 +923,12 @@ async fn show_extension_popup(
             if !lifetime.attach(generation, &popup)? {
                 return Err("扩展面板已收起".into());
             }
-            windowing::resize_extension_popup(&popup, placement, layout_size)?;
+            windowing::resize_extension_popup(&popup, placement, layout_size, manual)?;
+            #[cfg(windows)]
+            windowing::install_popup_resize(&popup, extension_id.clone(), generation, presentation.clone()).await?;
             #[cfg(windows)]
             if let Err(error) =
-                windowing::install_popup_messages(&popup, parsed.clone(), placement, presentation)
+                windowing::install_popup_messages(&popup, parsed.clone(), placement, generation, presentation)
                     .await
             {
                 eprintln!("扩展面板将使用默认尺寸：{error}");
@@ -949,6 +962,16 @@ async fn show_extension_popup(
         lifetime.cancel(generation);
     }
     result
+}
+
+#[tauri::command]
+fn reset_extension_popup_size(app: AppHandle, extension_id: String) -> Result<AppSnapshot, String> {
+    require_unlocked(&app)?;
+    extensions::check_id(&extension_id)?;
+    let state = app.state::<AppState>();
+    state.mutate(|runtime| { runtime.data.settings.extension_popup_sizes.remove(&extension_id); })?;
+    emit_snapshot(&app);
+    Ok(state.snapshot())
 }
 
 /// 固定/取消固定扩展到导航栏（仅持久化 id 列表，图标随快照刷新）。
@@ -1297,6 +1320,7 @@ fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<taur
         show_tab_menu_window,
         show_extension_popup,
         toggle_extension_pin,
+        reset_extension_popup_size,
         check_update,
         install_update,
         set_shell_expanded
@@ -1432,7 +1456,7 @@ pub fn run() {
                     hide_window(window.app_handle());
                 }
             }
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } if window.label() == "main" => {
                 resize_tabs(window.app_handle());
             }
             // 扩展面板由实际点外监听收起；Focused(false) 也可能只是默认脚本框接管焦点。

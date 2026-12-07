@@ -41,6 +41,7 @@ const DEFAULT_SETTINGS: Settings = {
   proxyMode: "system",
   proxyUrl: "",
   pinnedExtensions: [],
+  extensionPopupSizes: {},
   tabHibernationMinutes: 15,
 };
 
@@ -633,6 +634,14 @@ async function invoke(
     }
     case "skip_password_setup": {
       snapshot.firstRun = false;
+      emitSnapshot();
+      return structuredClone(snapshot);
+    }
+    // Mock 不模拟扩展安装；返回空列表，避免扩展管理页拿到非扩展数据。
+    case "list_extensions":
+      return [];
+    case "reset_extension_popup_size": {
+      delete snapshot.data.settings.extensionPopupSizes[args.extensionId as string];
       emitSnapshot();
       return structuredClone(snapshot);
     }

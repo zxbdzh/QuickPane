@@ -61,6 +61,7 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
       proxyMode: "system",
       proxyUrl: "",
       pinnedExtensions: [],
+      extensionPopupSizes: {},
       tabHibernationMinutes: 15,
     },
     workspaces: [],
@@ -700,6 +701,7 @@ function App() {
                       run={run}
                       applySnapshot={applySnapshot}
                       pinnedIds={snapshot.data.settings.pinnedExtensions ?? []}
+                      popupSizes={snapshot.data.settings.extensionPopupSizes ?? {}}
                       onOpen={(extensionId, anchor) =>
                         void run(() => api.showExtensionPopup(extensionId, anchor))
                       }

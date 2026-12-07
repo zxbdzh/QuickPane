@@ -96,6 +96,8 @@ export type Settings = {
   proxyMode: ProxyMode;
   proxyUrl: string;
   pinnedExtensions: string[];
+  /** 用户为各扩展调整的逻辑客户区尺寸。 */
+  extensionPopupSizes: Record<string, { width: number; height: number }>;
   /** 标签休眠阈值（分钟）：0 关闭，仅暂停媒体 */
   tabHibernationMinutes: number;
 };

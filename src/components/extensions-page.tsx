@@ -18,10 +18,11 @@ import { Button } from "./ui/button";
 import { Switch } from "./ui/switch";
 
 /** 扩展管理页：安装/启停/卸载/固定未打包的 Chrome/Edge 扩展。 */
-function ExtensionsPage({ run, onOpen, pinnedIds, applySnapshot }: {
+function ExtensionsPage({ run, onOpen, pinnedIds, popupSizes, applySnapshot }: {
   run: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   onOpen: (extensionId: string, anchor: PopupAnchor) => void;
   pinnedIds: string[];
+  popupSizes: Record<string, { width: number; height: number }>;
   applySnapshot: (value: AppSnapshot) => void;
 }) {
   const [extensions, setExtensions] = useState<BrowserExtension[] | null>(null);
@@ -144,6 +145,21 @@ function ExtensionsPage({ run, onOpen, pinnedIds, applySnapshot }: {
               {extension.optionsUrl && extension.enabled && !extension.loadError && !extension.builtin && (
                 <Button variant="ghost" size="sm" onClick={() => void run(() => api.openExtensionOptions(extension.id)).then(next => { if (next) applySnapshot(next); })}>
                   设置
+                </Button>
+              )}
+              {popupSizes[extension.id] && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={pendingAction !== null}
+                  onClick={() => {
+                    setPendingAction(extension.id);
+                    void run(() => api.resetExtensionPopupSize(extension.id)).then(next => {
+                      if (next) applySnapshot(next);
+                    }).finally(() => setPendingAction(null));
+                  }}
+                >
+                  恢复自适应尺寸
                 </Button>
               )}
               <Button
