@@ -11,6 +11,14 @@ on:
         description: 已发布的版本标签，例如 v0.0.21
         required: true
         type: string
+      mode:
+        description: diagnose 只做只读网络探测；resync 会补传既有资产
+        required: true
+        type: choice
+        options:
+          - diagnose
+          - resync
+        default: diagnose
 
 permissions:
   contents: write
@@ -31,6 +39,7 @@ jobs:
       AWS_SECRET_ACCESS_KEY: ${{ secrets.MINIO_SECRET_KEY }}
       AWS_DEFAULT_REGION: ${{ secrets.MINIO_REGION || 'us-east-1' }}
       RELEASE_TAG: ${{ inputs.tag }}
+      SYNC_MODE: ${{ inputs.mode }}
     steps:
       - name: Checkout release workflow and manifest generator
         uses: actions/checkout@v4
@@ -52,8 +61,59 @@ jobs:
           if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
             throw "Only an exact vMAJOR.MINOR.PATCH release tag is accepted"
           }
+          if ($env:SYNC_MODE -notin @('diagnose', 'resync')) {
+            throw "Only diagnose or resync mode is accepted"
+          }
+
+      - name: Diagnose MinIO network without uploading
+        if: ${{ inputs.mode == 'diagnose' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $endpoint = [Uri]$env:MINIO_ENDPOINT
+          if ($endpoint.Scheme -ne 'https' -or -not $endpoint.Host) {
+            throw "MINIO_ENDPOINT must be a valid HTTPS origin"
+          }
+          $hostName = $endpoint.DnsSafeHost
+          Write-Host "[diag] endpoint scheme=$($endpoint.Scheme); port=$($endpoint.Port); host-length=$($hostName.Length)"
+          try {
+            $addresses = [System.Net.Dns]::GetHostAddresses($hostName)
+            if (-not $addresses.Count) { throw "DNS returned no addresses" }
+            Write-Host "[diag] DNS resolved $($addresses.Count) address(es)"
+          } catch {
+            throw "[diag] DNS resolution failed: $($_.Exception.GetType().Name)"
+          }
+          try {
+            $tcp = [System.Net.Sockets.TcpClient]::new()
+            $connect = $tcp.ConnectAsync($hostName, $endpoint.Port)
+            if (-not $connect.Wait([TimeSpan]::FromSeconds(10))) { throw "TCP connection timed out" }
+            if (-not $tcp.Connected) { throw "TCP connection failed" }
+            Write-Host "[diag] TCP connect succeeded"
+            $tcp.Dispose()
+          } catch {
+            if ($tcp) { $tcp.Dispose() }
+            throw "[diag] TCP connect failed: $($_.Exception.GetType().Name)"
+          }
+          try {
+            $request = [System.Net.HttpWebRequest]::Create($env:MINIO_ENDPOINT)
+            $request.Method = 'HEAD'
+            $request.Timeout = 15000
+            $response = [System.Net.HttpWebResponse]$request.GetResponse()
+            Write-Host "[diag] TLS and HTTP HEAD succeeded; status=$([int]$response.StatusCode)"
+            $response.Dispose()
+          } catch [System.Net.WebException] {
+            if ($_.Exception.Response) {
+              $status = [int]$_.Exception.Response.StatusCode
+              Write-Host "[diag] TLS established; HEAD returned HTTP $status (endpoint path/access policy may require a bucket request)"
+              $_.Exception.Response.Dispose()
+            } else {
+              throw "[diag] HTTPS request failed before HTTP response: $($_.Exception.GetType().Name)"
+            }
+          }
+          Write-Host "[diag] read-only probe complete; no S3 object was written"
 
       - name: Download existing GitHub Release assets
+        if: ${{ inputs.mode == 'resync' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -72,6 +132,7 @@ jobs:
           "RELEASE_VERSION=$($env:RELEASE_TAG.TrimStart('v'))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Generate MinIO updater manifest
+        if: ${{ inputs.mode == 'resync' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -82,6 +143,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not generate MinIO updater manifest" }
 
       - name: Sync published assets to MinIO
+        if: ${{ inputs.mode == 'resync' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -107,6 +169,7 @@ jobs:
           Upload "latest.json" "s3://$bucket/latest.json" application/json
 
       - name: Validate uploaded updater manifest
+        if: ${{ inputs.mode == 'resync' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
