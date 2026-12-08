@@ -98,6 +98,8 @@ export type Settings = {
   pinnedExtensions: string[];
   /** 用户为各扩展调整的逻辑客户区尺寸。 */
   extensionPopupSizes: Record<string, { width: number; height: number }>;
+  /** 使用普通窗口打开的扩展 ID；未列出的扩展保持弹窗。 */
+  extensionPopupWindows: string[];
   /** 标签休眠阈值（分钟）：0 关闭，仅暂停媒体 */
   tabHibernationMinutes: number;
 };

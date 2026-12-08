@@ -117,6 +117,8 @@ export const api = {
       extensionId,
       enabled,
     }),
+  setExtensionPopupWindow: (extensionId: string, enabled: boolean) =>
+    invoke<AppSnapshot>("set_extension_popup_window", { extensionId, enabled }),
   showTabMenuWindow: (tabId: string, x: number, y: number) =>
     invoke<void>("show_tab_menu_window", { tabId, x, y }),
   setShellExpanded: (expanded: boolean) =>

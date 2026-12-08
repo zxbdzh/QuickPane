@@ -1,5 +1,7 @@
+import { updatePopupWindows } from "./extension-popup-settings";
 import type {
   AppSnapshot,
+  BrowserExtension,
   DownloadRecord,
   QuickLink,
   Settings,
@@ -42,10 +44,15 @@ const DEFAULT_SETTINGS: Settings = {
   proxyUrl: "",
   pinnedExtensions: [],
   extensionPopupSizes: {},
+  extensionPopupWindows: [],
   tabHibernationMinutes: 15,
 };
 
 const DOWNLOADS: DownloadRecord[] = [];
+const MOCK_EXTENSIONS: BrowserExtension[] = [
+  { id: "mock-cookie-cleaner", name: "Cookie 清理器", version: "1.0.0", description: "用于预览扩展窗口设置。", enabled: true, icon: null, popupUrl: "mock://cookie-cleaner", optionsUrl: null, builtin: false, loaded: true, loadError: null },
+  { id: "mock-no-popup", name: "无面板扩展", version: "1.0.0", description: "用于验证无面板扩展不显示窗口开关。", enabled: true, icon: null, popupUrl: null, optionsUrl: null, builtin: false, loaded: true, loadError: null },
+];
 
 function makeTab(url = "quickpane://newtab", title?: string): TabRecord {
   const finalUrl = url === "quickpane://newtab" ? url : normalizeInput(url);
@@ -637,9 +644,36 @@ async function invoke(
       emitSnapshot();
       return structuredClone(snapshot);
     }
-    // Mock 不模拟扩展安装；返回空列表，避免扩展管理页拿到非扩展数据。
     case "list_extensions":
-      return [];
+      return structuredClone(MOCK_EXTENSIONS);
+    case "set_extension_popup_window": {
+      const extensionId = args.extensionId as string;
+      if (!MOCK_EXTENSIONS.some(extension => extension.id === extensionId)) throw new Error("扩展不存在");
+      snapshot.data.settings.extensionPopupWindows = updatePopupWindows(
+        snapshot.data.settings.extensionPopupWindows ?? [],
+        extensionId,
+        Boolean(args.enabled),
+      );
+      emitSnapshot();
+      return structuredClone(snapshot);
+    }
+    case "set_extension_enabled": {
+      const extension = MOCK_EXTENSIONS.find(item => item.id === args.extensionId);
+      if (extension) extension.enabled = Boolean(args.enabled);
+      emitSnapshot();
+      return structuredClone(MOCK_EXTENSIONS);
+    }
+    case "remove_extension": {
+      const extensionId = args.extensionId as string;
+      const index = MOCK_EXTENSIONS.findIndex(item => item.id === extensionId);
+      if (index >= 0) MOCK_EXTENSIONS.splice(index, 1);
+      snapshot.data.settings.extensionPopupWindows = snapshot.data.settings.extensionPopupWindows.filter(id => id !== extensionId);
+      delete snapshot.data.settings.extensionPopupSizes[extensionId];
+      emitSnapshot();
+      return structuredClone(MOCK_EXTENSIONS);
+    }
+    case "install_extension":
+      return structuredClone(MOCK_EXTENSIONS);
     case "reset_extension_popup_size": {
       delete snapshot.data.settings.extensionPopupSizes[args.extensionId as string];
       emitSnapshot();
