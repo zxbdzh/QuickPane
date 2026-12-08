@@ -38,12 +38,36 @@ test("新建扩展面板必须等扩展页加载完成后再显示", () => {
   assert.match(popup, /!windowing::popup_document_matches\(&expected, url, url\)/);
   // 首显逻辑收进 windowing：加载完成回调只负责测量与请求显示，尺寸与存活校验在状态机里。
   assert.match(popup, /windowing::show_prepared_popup\(/);
-  assert.match(windowing, /first_show_size\(eligible\)[\s\S]*?\.show\(generation, popup\)/);
+  assert.match(windowing, /first_show_size\(eligible\)[\s\S]*?\.show\(generation, popup, windowed\)/);
+});
+
+test("扩展普通窗口使用系统窗口行为且不监听点外收起", () => {
+  const popup = app.slice(app.indexOf("async fn show_extension_popup"), app.indexOf("fn toggle_extension_pin"));
+  assert.match(popup, /let windowed = app[\s\S]*?extension_popup_windows[\s\S]*?contains\(&extension_id\)/);
+  assert.match(popup, /if !windowed \{[\s\S]*?watch_popup_outside_clicks/);
+  assert.match(popup, /\.decorations\(windowed\)[\s\S]*?\.always_on_top\(!windowed\)[\s\S]*?\.skip_taskbar\(!windowed\)[\s\S]*?\.focused\(windowed\)/);
+  assert.match(popup, /if windowed \{[\s\S]*?popup\.center\(\)[\s\S]*?\} else \{[\s\S]*?resize_extension_popup/);
+  assert.match(popup, /if !windowed \{[\s\S]*?install_popup_messages/);
+  assert.match(windowing, /if windowed \{[\s\S]*?popup\.center\(\)[\s\S]*?first_show_size/);
+});
+
+test("隐藏和锁定时普通扩展窗口沿用同一个隐藏生命周期", () => {
+  assert.match(windowing, /pub fn hide_window[\s\S]*?if let Some\(popup\) = app\.get_webview_window\("extension-popup"\)[\s\S]*?popup\.hide\(\)/);
+  assert.match(windowing, /pub fn lock_app[\s\S]*?if let Some\(popup\) = app\.get_webview_window\("extension-popup"\)[\s\S]*?popup\.hide\(\)/);
+});
+
+test("扩展普通窗口模式可独立保存并在卸载时清理", () => {
+  const toggle = app.slice(app.indexOf("fn set_extension_popup_window"), app.indexOf("fn reset_extension_popup_size"));
+  assert.match(toggle, /extension_popup_windows[\s\S]*?\.insert\(extension_id\)/);
+  assert.match(toggle, /extension_popup_windows[\s\S]*?\.remove\(&extension_id\)/);
+  assert.match(app, /set_extension_popup_window,[\s\S]*?check_update/);
+  const remove = app.slice(app.indexOf("async fn remove_extension"), app.indexOf("async fn set_extension_enabled"));
+  assert.match(remove, /extension_popup_windows[\s\S]*?\.remove\(&extension_id\)/);
 });
 
 test("无法监听点外时仍导航到扩展页，必要配置失败则清理窗口", () => {
   const popup = app.slice(app.indexOf("async fn show_extension_popup"), app.indexOf("fn toggle_extension_pin"));
-  assert.match(popup, /if let Err\(error\) = windowing::watch_popup_outside_clicks\([\s\S]*?eprintln![\s\S]*?popup\.navigate\(parsed\)/);
+  assert.match(popup, /if !windowed \{[\s\S]*?eprintln!\("扩展面板无法监听外部点击/);
   assert.match(popup, /if setup\.is_err\(\)[\s\S]*?popup\.destroy\(\)/);
 });
 

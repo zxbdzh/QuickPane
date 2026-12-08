@@ -552,7 +552,12 @@ impl PopupGeneration {
         }))
     }
 
-    pub fn show(&self, generation: u64, popup: &tauri::WebviewWindow) -> tauri::Result<()> {
+    pub fn show(
+        &self,
+        generation: u64,
+        popup: &tauri::WebviewWindow,
+        focus: bool,
+    ) -> tauri::Result<()> {
         let mut lifetime = self.0.lock().unwrap();
         let Some(Some(request)) = lifetime.slot(generation) else {
             return Ok(());
@@ -561,7 +566,9 @@ impl PopupGeneration {
         popup.show()?;
         request.target.shown = true;
         drop(lifetime);
-        let _ = popup.set_focus();
+        if focus {
+            let _ = popup.set_focus();
+        }
         Ok(())
     }
 
@@ -628,16 +635,19 @@ pub struct PopupPresentation {
     manual: bool,
     // 系统拖动期间暂停自动调整，避免和鼠标争夺尺寸。
     dragging: bool,
+    windowed: bool,
     loaded: bool,
 }
 
 impl PopupPresentation {
-    pub fn new(size: (f64, f64), manual: bool) -> Self {
+    pub fn new(size: (f64, f64), manual: bool, windowed: bool) -> Self {
         Self {
             first_show: Some(size),
             measured: None,
-            manual,
+            // 普通窗口的尺寸由用户控制，即使没有历史尺寸也不跟随页面收缩。
+            manual: manual || windowed,
             dragging: false,
+            windowed,
             loaded: false,
         }
     }
@@ -689,14 +699,28 @@ pub fn show_prepared_popup(
 ) {
     let eligible = popup_can_show(popup.app_handle(), generation);
     let prepared = presentation.lock().ok().and_then(|mut state| {
-        if !state.loaded { return None; }
-        let manual = state.manual;
-        state.first_show_size(eligible).map(|size| (size, manual))
+        if !state.loaded {
+            return None;
+        }
+        let (manual, windowed) = (state.manual, state.windowed);
+        state
+            .first_show_size(eligible)
+            .map(|size| (size, manual, windowed))
     });
-    let Some((size, manual)) = prepared else { return; };
-    if let Err(error) = resize_extension_popup(popup, anchor, size, manual)
-        .and_then(|_| popup.state::<PopupGeneration>().show(generation, popup).map_err(|e| e.to_string()))
-    {
+    let Some((size, manual, windowed)) = prepared else {
+        return;
+    };
+    let resize = if windowed {
+        popup.center().map_err(|error| error.to_string())
+    } else {
+        resize_extension_popup(popup, anchor, size, manual)
+    };
+    if let Err(error) = resize.and_then(|_| {
+        popup
+            .state::<PopupGeneration>()
+            .show(generation, popup, windowed)
+            .map_err(|e| e.to_string())
+    }) {
         eprintln!("扩展面板显示失败：{error}");
         let _ = popup.destroy();
     }
@@ -714,35 +738,62 @@ pub async fn install_popup_resize(
         use crate::popup_resize::ResizeEvent;
         let size = match event {
             ResizeEvent::Started => {
-                if let Ok(mut state) = presentation.lock() { state.start_drag(); }
+                if let Ok(mut state) = presentation.lock() {
+                    state.start_drag();
+                }
                 None
             }
-            ResizeEvent::Finished(size) => {
-                presentation.lock().ok().and_then(|mut state| state.finish_drag(size))
-            }
+            ResizeEvent::Finished(size) => presentation
+                .lock()
+                .ok()
+                .and_then(|mut state| state.finish_drag(size)),
         };
-        let Some((width, height)) = size else { return; };
-        if !popup_can_show(window.app_handle(), generation) { return; }
+        let Some((width, height)) = size else {
+            return;
+        };
+        if !popup_can_show(window.app_handle(), generation) {
+            return;
+        }
         let size = crate::state::PopupSize { width, height };
-        if !size.valid() { return; }
+        if !size.valid() {
+            return;
+        }
         let app = window.app_handle().clone();
         let extension_id = extension_id.clone();
         // 写盘放到窗口消息之外，避免拖动结束时阻塞原生消息循环。
         tauri::async_runtime::spawn(async move {
-            if !popup_can_show(&app, generation) { return; }
-            let data_dir = match app.path().app_data_dir() { Ok(path) => path, Err(_) => return };
+            if !popup_can_show(&app, generation) {
+                return;
+            }
+            let data_dir = match app.path().app_data_dir() {
+                Ok(path) => path,
+                Err(_) => return,
+            };
             let result = app.state::<AppState>().mutate_result(|runtime| {
                 // 卸载后的晚到回调不能重新创建尺寸记录。
-                if !data_dir.join("Extensions").join(&extension_id).join("manifest.json").is_file() {
+                if !data_dir
+                    .join("Extensions")
+                    .join(&extension_id)
+                    .join("manifest.json")
+                    .is_file()
+                {
                     return Ok(());
                 }
-                runtime.data.settings.extension_popup_sizes.insert(extension_id, size);
+                runtime
+                    .data
+                    .settings
+                    .extension_popup_sizes
+                    .insert(extension_id, size);
                 Ok(())
             });
-            if let Err(error) = result { eprintln!("扩展面板尺寸保存失败：{error}"); }
-            else { crate::browser::emit_snapshot(&app); }
+            if let Err(error) = result {
+                eprintln!("扩展面板尺寸保存失败：{error}");
+            } else {
+                crate::browser::emit_snapshot(&app);
+            }
         });
-    }).await
+    })
+    .await
 }
 
 #[derive(serde::Deserialize)]
@@ -982,7 +1033,8 @@ pub async fn install_popup_messages(
                             let current = take_pwstr(current);
                             // 来源由 WebView2 提供而非消息自报；导航到其它页面后旧页面不能再控制宿主。
                             if !popup_can_show(window.app_handle(), generation)
-                                || !popup_document_matches(&expected, &source, &current) {
+                                || !popup_document_matches(&expected, &source, &current)
+                            {
                                 return Ok(());
                             }
                             let mut message = PWSTR::null();
@@ -1545,7 +1597,7 @@ mod popup_tests {
     #[test]
     fn popup_first_show_prefers_measured_size_and_only_shows_once() {
         let fallback = (800.0, 600.0);
-        let mut popup = PopupPresentation::new(fallback, false);
+        let mut popup = PopupPresentation::new(fallback, false, false);
         // 加载完成前的测量只缓存，不改窗口。
         assert_eq!(popup.measure((240.0, 180.0)), None);
         assert_eq!(popup.measure((330.0, 210.0)), None);
@@ -1557,22 +1609,25 @@ mod popup_tests {
         assert_eq!(popup.first_show_size(true), None);
         // 未量到内容时退回兜底尺寸。
         assert_eq!(
-            PopupPresentation::new(fallback, false).first_show_size(true),
+            PopupPresentation::new(fallback, false, false).first_show_size(true),
             Some(fallback)
         );
         // 请求在显示前失效则不再出现。
-        assert_eq!(PopupPresentation::new(fallback, false).first_show_size(false), None);
+        assert_eq!(
+            PopupPresentation::new(fallback, false, false).first_show_size(false),
+            None
+        );
     }
 
     #[test]
     fn popup_manual_or_dragging_size_is_not_overwritten_by_page() {
         let fallback = (800.0, 600.0);
-        let mut manual = PopupPresentation::new((520.0, 420.0), true);
+        let mut manual = PopupPresentation::new((520.0, 420.0), true, false);
         manual.loaded();
         assert_eq!(manual.measure((330.0, 210.0)), None);
         assert_eq!(manual.first_show_size(true), Some((520.0, 420.0)));
 
-        let mut dragged = PopupPresentation::new(fallback, false);
+        let mut dragged = PopupPresentation::new(fallback, false, false);
         dragged.loaded();
         assert_eq!(dragged.first_show_size(true), Some(fallback));
         dragged.start_drag();
@@ -1582,8 +1637,28 @@ mod popup_tests {
         assert_eq!(dragged.measure((330.0, 210.0)), Some((330.0, 210.0)));
         // 真正改变尺寸才保存并接管后续测量。
         dragged.start_drag();
-        assert_eq!(dragged.finish_drag(Some((610.0, 480.0))), Some((610.0, 480.0)));
+        assert_eq!(
+            dragged.finish_drag(Some((610.0, 480.0))),
+            Some((610.0, 480.0))
+        );
         assert_eq!(dragged.measure((330.0, 210.0)), None);
+    }
+
+    #[test]
+    fn ordinary_window_keeps_initial_and_remembered_size_despite_page_measurements() {
+        for size in [(800.0, 600.0), (520.0, 420.0)] {
+            let mut window = PopupPresentation::new(size, false, true);
+            assert_eq!(window.measure((480.0, 240.0)), None);
+            window.loaded();
+            assert_eq!(window.first_show_size(true), Some(size));
+            assert_eq!(window.measure((1200.0, 900.0)), None);
+            window.start_drag();
+            assert_eq!(
+                window.finish_drag(Some((610.0, 480.0))),
+                Some((610.0, 480.0))
+            );
+            assert_eq!(window.measure((480.0, 240.0)), None);
+        }
     }
 
     #[test]

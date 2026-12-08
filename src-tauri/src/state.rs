@@ -191,6 +191,8 @@ pub struct Settings {
     pub pinned_extensions: Vec<String>,
     /// 每个本地扩展独立保存用户拖出的逻辑客户区尺寸，不保存跨显示器易失效的坐标。
     pub extension_popup_sizes: std::collections::HashMap<String, PopupSize>,
+    /// 集合中的扩展以普通窗口打开；缺省不在集合中，因此沿用弹窗行为。
+    pub extension_popup_windows: std::collections::HashSet<String>,
     /// 标签休眠阈值（分钟）：0 关闭，仅暂停媒体；后台标签超时后释放 WebView。
     pub tab_hibernation_minutes: u32,
 }
@@ -216,6 +218,7 @@ impl Default for Settings {
             proxy_url: String::new(),
             pinned_extensions: Vec::new(),
             extension_popup_sizes: std::collections::HashMap::new(),
+            extension_popup_windows: std::collections::HashSet::new(),
             tab_hibernation_minutes: DEFAULT_TAB_HIBERNATION_MINUTES,
         }
     }
@@ -650,6 +653,14 @@ mod tests {
         let mut data: PersistedData = serde_json::from_value(legacy).expect("parse legacy data");
         // 旧字段 tabSearchShortcut 经 serde alias 迁移到 palette_shortcut。
         assert_eq!(data.settings.palette_shortcut, "Ctrl+Shift+A");
+        // 未迁移旧设置的扩展仍采用弹窗模式；新设置可按扩展保存普通窗口偏好。
+        assert!(data.settings.extension_popup_windows.is_empty());
+        data.settings.extension_popup_windows.insert("ext-1".into());
+        // 新字段与尺寸记忆彼此独立，旧数据缺该字段时仍走空集合默认值。
+        assert!(data.settings.extension_popup_sizes.is_empty());
+        let persisted = serde_json::to_value(&data).expect("serialize data");
+        assert_eq!(persisted["settings"]["extensionPopupWindows"][0], "ext-1");
+
         // 容器级 serde(default)：旧数据缺 workspaces 时反序列化即落默认工作区；
         // active_workspace_id 的默认值来自另一个 Default 实例，id 不匹配，由 normalize 修复。
         assert_eq!(data.workspaces.len(), 1);
