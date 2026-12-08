@@ -83,31 +83,35 @@ jobs:
           } catch {
             throw "[diag] DNS resolution failed: $($_.Exception.GetType().Name)"
           }
+          $tcp = [System.Net.Sockets.TcpClient]::new()
           try {
-            $tcp = [System.Net.Sockets.TcpClient]::new()
             $connect = $tcp.ConnectAsync($hostName, $endpoint.Port)
-            if (-not $connect.Wait([TimeSpan]::FromSeconds(10))) { throw "TCP connection timed out" }
-            if (-not $tcp.Connected) { throw "TCP connection failed" }
-            Write-Host "[diag] TCP connect succeeded"
+            if (-not $connect.Wait([TimeSpan]::FromSeconds(10))) {
+              Write-Host "[diag] TCP connect timed out after 10s"
+            } elseif ($connect.IsFaulted) {
+              Write-Host "[diag] TCP connect failed: $($connect.Exception.GetBaseException().GetType().Name)"
+            } elseif ($tcp.Connected) {
+              Write-Host "[diag] TCP connect succeeded"
+            } else {
+              Write-Host "[diag] TCP connect did not establish"
+            }
+          } finally {
             $tcp.Dispose()
-          } catch {
-            if ($tcp) { $tcp.Dispose() }
-            throw "[diag] TCP connect failed: $($_.Exception.GetType().Name)"
           }
           try {
             $request = [System.Net.HttpWebRequest]::Create($env:MINIO_ENDPOINT)
             $request.Method = 'HEAD'
             $request.Timeout = 15000
             $response = [System.Net.HttpWebResponse]$request.GetResponse()
-            Write-Host "[diag] TLS and HTTP HEAD succeeded; status=$([int]$response.StatusCode)"
+            Write-Host "[diag] HTTPS returned HTTP $([int]$response.StatusCode)"
             $response.Dispose()
           } catch [System.Net.WebException] {
             if ($_.Exception.Response) {
               $status = [int]$_.Exception.Response.StatusCode
-              Write-Host "[diag] TLS established; HEAD returned HTTP $status (endpoint path/access policy may require a bucket request)"
+              Write-Host "[diag] HTTPS reached server; HEAD returned HTTP $status (may require a bucket path)"
               $_.Exception.Response.Dispose()
             } else {
-              throw "[diag] HTTPS request failed before HTTP response: $($_.Exception.GetType().Name)"
+              Write-Host "[diag] HTTPS failed before HTTP response: $($_.Exception.GetType().Name)"
             }
           }
           Write-Host "[diag] read-only probe complete; no S3 object was written"
