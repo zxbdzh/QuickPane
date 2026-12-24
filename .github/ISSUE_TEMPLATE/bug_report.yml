@@ -1,0 +1,27 @@
+name: "反馈问题 / Bug"
+description: "报告 QuickPane 的异常行为 / Report unexpected behavior"
+body:
+  - type: markdown
+    attributes:
+      value: "公开内容 / Public · 请勿上传 quickpane.json、Cookie 或浏览记录。 / No settings files, cookies or browsing history."
+  - type: input
+    id: environment
+    attributes:
+      label: "版本与环境 / Environment"
+      description: "QuickPane、Windows 和 WebView2 版本 / App, Windows and WebView2 versions"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: "复现步骤 / Steps to reproduce"
+      description: "用公开网页复现。注明是托盘、全局显隐键还是窗口内面板。 / Public page, tray, global hotkey or panel?"
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: "预期和实际结果 / Expected vs. actual"
+      description: "哪一步开始不同？如有报错，只摘录脱敏后的关键一行。 / Where did it diverge? Quote only a redacted error line."
+    validations:
+      required: true

@@ -8,13 +8,9 @@
 
 一个为 Windows 打造的轻量级快捷浏览器。保留标签页、历史记录、书签和扩展，却不会一直占据任务栏。
 
-[下载最新版本](https://github.com/zxbdzh/QuickPane/releases/latest) · [报告问题](https://github.com/zxbdzh/QuickPane/issues) · [English](README.en.md)
+[下载 Windows 版](https://github.com/zxbdzh/QuickPane/releases/latest) · [快速开始](#快速开始) · [常见问题](#常见问题) · [English](README.en.md)
 
-![Tauri](https://img.shields.io/badge/Tauri-2-24c8db?logo=tauri&logoColor=white)
-![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=111)
-![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
-![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?logo=windows&logoColor=white)
-![License](https://img.shields.io/badge/License-MITNC--1.0-blue)
+[![GitHub release](https://img.shields.io/github/v/release/zxbdzh/QuickPane?color=0078d4)](https://github.com/zxbdzh/QuickPane/releases/latest) [![MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-0078d4)](LICENSE) [![GitHub stars](https://img.shields.io/github/stars/zxbdzh/QuickPane?color=0078d4)](https://github.com/zxbdzh/QuickPane/stargazers)
 
 </div>
 
@@ -55,15 +51,9 @@ QuickPane 运行在后台，通过一个全局快捷键显示或隐藏整个浏�
   <sub>快捷菜单：快速访问历史记录、书签、下载、标签管理、锁定、扩展和设置。</sub>
 </p>
 
-## GitHub Stars
-
-[![GitHub Stars](https://img.shields.io/github/stars/zxbdzh/QuickPane?style=flat)](https://github.com/zxbdzh/QuickPane/stargazers)
-
-欢迎 Star QuickPane，Star 数会由 GitHub 自动更新。
-
 ## 快速开始
 
-1. 从 [Releases](https://github.com/zxbdzh/QuickPane/releases/latest) 下载 Windows 安装包。
+1. **Windows 10 / 11 x64**：从 [Releases](https://github.com/zxbdzh/QuickPane/releases/latest) 选择以 `x64-setup.exe` 结尾的安装器，或按需选 `.msi`。两者选一，`.sig` 是签名文件。
 2. 启动 QuickPane，在设置里配置老板键（显示 / 隐藏窗口）。未配置时可用托盘图标显示或隐藏。
 3. 按 `Ctrl+K` 或默认的 `Ctrl+Shift+A` 打开快速切换面板；在地址栏输入网址或搜索关键词。
 4. 按老板键或 `Esc` 隐藏窗口，稍后继续上次的浏览会话。
@@ -146,7 +136,7 @@ QuickPane 是一个轻量级的快捷浏览器，适合临时查资料、查看�
 
 标签页、设置、历史记录、书签、工作区和会话快照保存在 `%APPDATA%\QuickPane\quickpane.json`。网页缓存、Cookie 和登录态使用同一应用数据目录下的独立 WebView2 数据目录。
 
-### 锁屏后数据会泄露吗？
+### 应用锁能保护哪些数据？
 
 应用锁只保护界面入口。锁定或首次设置密码时，前端快照会脱敏，历史、书签、标签页和会话快照不会通过 IPC 发给未解锁界面。它不加密磁盘上的 `quickpane.json` 或 WebView2 数据目录。
 
@@ -158,13 +148,13 @@ QuickPane 使用 Windows 原生 WebView2 渲染网页。这样可以复用系统
 
 只支持未打包扩展文件夹（目录内需有 `manifest.json`）。在扩展页选择文件夹安装；CRX 需要先自行解包。详见 [docs/extensions.md](docs/extensions.md)。
 
-### 如何报告问题？
+### 按快捷键没看到窗口？
 
-请在 [GitHub Issues](https://github.com/zxbdzh/QuickPane/issues) 提交问题，并附上 Windows 版本、QuickPane 版本、复现步骤和相关截图。
+从托盘打开 QuickPane，检查设置里有没有分配老板键。`Ctrl+K` 打开的是窗口里的快速切换面板，不是全局显隐键。若只有托盘能唤起窗口，反馈时请说明这个区别。
 
 ## 开发
 
-环境要求：Node.js 20+、pnpm、Rust 工具链和 WebView2 Runtime。
+本地开发需要 Node.js 22、npm、Rust 工具链和 WebView2 Runtime。发版流程使用 pnpm。
 
 ```bash
 npm install
@@ -185,7 +175,9 @@ cargo check --manifest-path src-tauri/Cargo.toml
 
 ## 参与贡献
 
-欢迎提交 Bug 修复、文档改进和功能建议。提交较大改动前，建议先通过 [Issues](https://github.com/zxbdzh/QuickPane/issues) 讨论方案。
+[反馈问题](https://github.com/zxbdzh/QuickPane/issues/new?template=bug_report.yml) · [提出建议](https://github.com/zxbdzh/QuickPane/issues/new?template=feature_request.yml) · [贡献指南](CONTRIBUTING.md)
+
+先查[已有问题](https://github.com/zxbdzh/QuickPane/issues)。较大的改动请先开 Issue 讨论。请用公开网页复现，别上传 `quickpane.json`、浏览器数据目录或含登录信息的截图。
 
 ## 许可证
 

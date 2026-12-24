@@ -8,13 +8,9 @@
 
 A lightweight browser for Windows. Keep tabs, history, bookmarks and extensions close at hand without keeping another browser window on your taskbar.
 
-[Download latest](https://github.com/zxbdzh/QuickPane/releases/latest) · [Report an issue](https://github.com/zxbdzh/QuickPane/issues) · [中文](README.md)
+[Download for Windows](https://github.com/zxbdzh/QuickPane/releases/latest) · [Quick start](#quick-start) · [FAQ](#faq) · [中文](README.md)
 
-![Tauri](https://img.shields.io/badge/Tauri-2-24c8db?logo=tauri&logoColor=white)
-![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=111)
-![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
-![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?logo=windows&logoColor=white)
-![License](https://img.shields.io/badge/License-MITNC--1.0-blue)
+[![GitHub release](https://img.shields.io/github/v/release/zxbdzh/QuickPane?color=0078d4)](https://github.com/zxbdzh/QuickPane/releases/latest) [![MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-0078d4)](LICENSE) [![GitHub stars](https://img.shields.io/github/stars/zxbdzh/QuickPane?color=0078d4)](https://github.com/zxbdzh/QuickPane/stargazers)
 
 </div>
 
@@ -55,15 +51,9 @@ QuickPane runs in the background and uses one global hotkey to show or hide the 
   <sub>Quick menu: reach history, bookmarks, downloads, tab manager, lock, extensions and settings.</sub>
 </p>
 
-## GitHub Stars
-
-[![GitHub Stars](https://img.shields.io/github/stars/zxbdzh/QuickPane?style=flat)](https://github.com/zxbdzh/QuickPane/stargazers)
-
-Star QuickPane if it is useful to you. The count is updated automatically by GitHub.
-
 ## Quick Start
 
-1. Download the Windows installer from [Releases](https://github.com/zxbdzh/QuickPane/releases/latest).
+1. On **Windows 10 or 11 x64**, choose the installer ending in `x64-setup.exe` or the `.msi` from [Releases](https://github.com/zxbdzh/QuickPane/releases/latest). You only need one. A `.sig` file is a signature.
 2. Launch QuickPane and set a privacy hotkey in Settings to show or hide the window. If none is set, use the tray icon.
 3. Press `Ctrl+K` or the default `Ctrl+Shift+A` to open the quick switch panel. Enter a URL or search query in the address bar.
 4. Press the privacy hotkey or `Esc` to hide the window and continue the session later.
@@ -146,9 +136,9 @@ QuickPane is a lightweight browser for quick research, documentation and short-l
 
 Tabs, settings, history, bookmarks, workspaces and session snapshots are stored in `%APPDATA%\QuickPane\quickpane.json`. Page cache, cookies and login state use a separate WebView2 data directory under the same application data folder.
 
-### Does the app lock leak data?
+### What does the app lock protect?
 
-The app lock only protects the UI. While locked or during first-run password setup, the frontend snapshot is redacted, so history, bookmarks, tabs and session snapshots are not sent over IPC to the unlocked UI. It does not encrypt `quickpane.json` or the WebView2 data directory on disk.
+The app lock only protects the UI. While locked or during first-run password setup, the frontend snapshot is redacted, so history, bookmarks, tabs and session snapshots are not sent over IPC to the locked UI. It does not encrypt `quickpane.json` or the WebView2 data directory on disk.
 
 ### Why does QuickPane require WebView2?
 
@@ -158,13 +148,13 @@ QuickPane uses the native Windows WebView2 engine to render web pages. This reus
 
 Only unpacked extension folders with a `manifest.json` are supported. Choose a folder on the extensions page. Unpack a CRX file first if needed. See [docs/extensions.md](docs/extensions.md).
 
-### How do I report a problem?
+### Why doesn’t the hotkey bring up the window?
 
-Open a [GitHub Issue](https://github.com/zxbdzh/QuickPane/issues) with your Windows version, QuickPane version, reproduction steps and relevant screenshots.
+Open QuickPane from the tray and check that you assigned a global show/hide shortcut. `Ctrl+K` opens Quick Switch inside the window. If only the tray works, mention that distinction in your report.
 
 ## Development
 
-Requirements: Node.js 20+, pnpm, the Rust toolchain and WebView2 Runtime.
+Requirements: Node.js 22, npm, the Rust toolchain and WebView2 Runtime for local development. Release builds use pnpm.
 
 ```bash
 npm install
@@ -185,7 +175,9 @@ See [AGENTS.md](AGENTS.md) for architecture boundaries and repository convention
 
 ## Contributing
 
-Bug fixes, documentation improvements and feature ideas are welcome. For larger changes, please discuss the approach in [Issues](https://github.com/zxbdzh/QuickPane/issues) first.
+[Report a bug](https://github.com/zxbdzh/QuickPane/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/zxbdzh/QuickPane/issues/new?template=feature_request.yml) · [Contributing](CONTRIBUTING.md)
+
+Search [existing issues](https://github.com/zxbdzh/QuickPane/issues) before posting. Discuss larger changes before starting work. Reproduce with a public page. Never attach `quickpane.json`, browser data or signed-in screenshots.
 
 ## License
 
