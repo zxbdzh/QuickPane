@@ -14,7 +14,7 @@ A lightweight browser for Windows. Keep tabs, history, bookmarks and extensions 
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=111)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?logo=windows&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-green)
+![License](https://img.shields.io/badge/License-MITNC--1.0-blue)
 
 </div>
 
@@ -189,4 +189,4 @@ Bug fixes, documentation improvements and feature ideas are welcome. For larger 
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)
