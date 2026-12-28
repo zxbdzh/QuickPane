@@ -228,7 +228,13 @@ jobs:
           if ($env:MINIO_ENDPOINT -and $env:MINIO_PUBLIC_BASE_URL) {
             $endpoints += ("{0}/latest.json" -f $env:MINIO_PUBLIC_BASE_URL.TrimEnd('/'))
           }
-          $endpoints += "https://github.com/${{ github.repository }}/releases/latest/download/latest.json"
+          $release = "https://github.com/${{ github.repository }}/releases/latest/download/latest.json"
+          $endpoints += $release
+          if ($env:GITHUB_REPOSITORY -eq 'zxbdzh/QuickPane' -and '${{ github.event.repository.private }}' -eq 'false') {
+            foreach ($mirror in @('ghfast.top', 'gh.3w.pm', 'ghproxy.net')) {
+              $endpoints += "https://$mirror/$release"
+            }
+          }
           $config = @{ plugins = @{ updater = @{ endpoints = $endpoints } } }
           $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 updater-overrides.json
           Get-Content updater-overrides.json

@@ -4,6 +4,7 @@ mod extensions;
 mod popup_resize;
 mod session_snapshot;
 mod state;
+mod update_routes;
 mod windowing;
 mod workspace;
 
@@ -1101,7 +1102,13 @@ async fn check_update(
 ) -> Result<Option<UpdateInfo>, String> {
     require_unlocked(&app)?;
     let update = app
-        .updater()
+        .updater_builder()
+        .configure_client(|client| {
+            client
+                .connect_timeout(Duration::from_secs(4))
+                .read_timeout(Duration::from_secs(10))
+        })
+        .build()
         .map_err(|error| error.to_string())?
         .check()
         .await
@@ -1109,6 +1116,21 @@ async fn check_update(
     require_unlocked(&app)?;
     Ok(match update {
         Some(update) => {
+            // 镜像清单不能指定任意下载主机；另保留发行时配置的对象存储目录。
+            let url = update.download_url.as_str();
+            let configured = app
+                .config()
+                .plugins
+                .0
+                .get("updater")
+                .and_then(|config| config["endpoints"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry.as_str()?.strip_suffix("latest.json"))
+                .any(|base| url.starts_with(base) && !base.contains("/https://"));
+            if !url.starts_with(update_routes::RELEASES) && !configured {
+                return Err("更新包地址与发行源不匹配".into());
+            }
             let info = UpdateInfo {
                 version: update.version.clone(),
                 notes: update.body.clone(),
@@ -1131,27 +1153,45 @@ async fn install_update(
     state: tauri::State<'_, UpdateState>,
 ) -> Result<(), String> {
     require_unlocked(&app)?;
-    let update = state
+    let mut update = state
         .0
         .lock()
         .map_err(|_| "更新状态异常".to_string())?
         .clone()
         .ok_or_else(|| "没有待安装的更新，请先检查更新".to_string())?;
     require_unlocked(&app)?;
-    let downloaded = AtomicU64::new(0);
+    let mut last = String::new();
+    let mut payload = None;
+    for route in update_routes::routes(update.download_url.as_str()) {
+        require_unlocked(&app)?;
+        update.download_url = route.url.parse().map_err(|_| "更新地址无效")?;
+        let downloaded = AtomicU64::new(0);
+        let result = update
+            .download(
+                |chunk, total| {
+                    let downloaded =
+                        downloaded.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
+                    let _ = app.emit(
+                        "update-progress",
+                        serde_json::json!({ "downloaded": downloaded, "total": total }),
+                    );
+                },
+                || {},
+            )
+            .await;
+        route.record(result.is_ok());
+        match result {
+            Ok(bytes) => {
+                payload = Some(bytes);
+                break;
+            }
+            Err(error) => last = error.to_string(),
+        }
+    }
+    // download 已完成签名校验。安装失败不能当作断流重试。
+    require_unlocked(&app)?;
     update
-        .download_and_install(
-            |chunk, total| {
-                let downloaded =
-                    downloaded.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
-                let _ = app.emit(
-                    "update-progress",
-                    serde_json::json!({ "downloaded": downloaded, "total": total }),
-                );
-            },
-            || {},
-        )
-        .await
+        .install(payload.ok_or(last)?)
         .map_err(|error| error.to_string())?;
     app.restart();
 }
