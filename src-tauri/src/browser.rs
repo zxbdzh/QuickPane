@@ -1065,22 +1065,41 @@ pub fn set_shell_expanded(app: &AppHandle, expanded: bool) -> Result<(), String>
         .lock()
         .map(|runtime| runtime.shell_collapsed != collapsed)
         .unwrap_or(true);
-    if !changed {
-        if expanded {
-            sink_tab_below_shell(app);
-        }
+    apply_shell_expansion(
+        expanded,
+        changed,
+        || resize_shell(app, collapsed),
+        || sink_tab_below_shell(app),
+    )
+}
+
+fn apply_shell_expansion(
+    expanded: bool,
+    changed: bool,
+    resize: impl FnOnce() -> Result<bool, String>,
+    lower_tab: impl FnOnce(),
+) -> Result<(), String> {
+    if changed && !resize()? {
         return Ok(());
     }
+    // 即使尺寸未变，新激活的网页仍可能盖住菜单，展开时始终恢复层级。
+    if expanded {
+        lower_tab();
+    }
+    Ok(())
+}
+
+fn resize_shell(app: &AppHandle, collapsed: bool) -> Result<bool, String> {
     app.state::<AppState>()
         .mutate_runtime(|runtime| runtime.shell_collapsed = collapsed)?;
     let Some(window) = app.get_window("main") else {
-        return Ok(());
+        return Ok(false);
     };
     let size = window.inner_size().map_err(|error| error.to_string())?;
     let scale = window.scale_factor().map_err(|error| error.to_string())?;
     let logical = size.to_logical::<f64>(scale);
     let Some(shell) = app.get_webview("main") else {
-        return Ok(());
+        return Ok(false);
     };
     let target = if collapsed {
         LogicalSize::new(logical.width.max(1.0), CHROME_HEIGHT)
@@ -1091,11 +1110,7 @@ pub fn set_shell_expanded(app: &AppHandle, expanded: bool) -> Result<(), String>
         .set_position(LogicalPosition::new(0.0, 0.0))
         .map_err(|error| error.to_string())?;
     shell.set_size(target).map_err(|error| error.to_string())?;
-    if expanded {
-        // 扩幅后标签层仍可能盖在 UI 上：汉堡菜单画在 chrome 下方，会被网页挡住。
-        sink_tab_below_shell(app);
-    }
-    Ok(())
+    Ok(true)
 }
 
 pub fn show_active_tab(app: &AppHandle) {
@@ -1545,6 +1560,29 @@ fn rollback_close_transition(
 mod tests {
     use super::*;
     use crate::state::PersistedData;
+
+    #[test]
+    fn shell_expansion_lowers_the_tab_even_on_repeat_but_not_on_collapse() {
+        for (expanded, changed) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut resized = false;
+            let mut lowered = false;
+            apply_shell_expansion(
+                expanded,
+                changed,
+                || {
+                    resized = true;
+                    Ok(true)
+                },
+                || lowered = true,
+            )
+            .unwrap();
+            assert_eq!(resized, changed);
+            assert_eq!(lowered, expanded);
+        }
+        let fail = || panic!("扩幅失败或窗口不存在时不能修改层级");
+        assert!(apply_shell_expansion(true, true, || Ok(false), fail).is_ok());
+        assert!(apply_shell_expansion(true, true, || Err("resize".into()), fail).is_err());
+    }
 
     fn runtime_with(
         tabs: Vec<TabRecord>,

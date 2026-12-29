@@ -1,3 +1,8 @@
+// Windows 的 TaskDialogIndirect 依赖 Common Controls v6，单测复用 Tauri 生成的清单。
+#[cfg(all(test, windows, target_env = "msvc"))]
+#[link(name = "resource")]
+extern "C" {}
+
 mod browser;
 mod extensions;
 #[cfg(windows)]
@@ -704,16 +709,7 @@ async fn remove_extension(
     extensions::update_runtime(&app, &extension_id, None).await?;
     extensions::remove(&app, &extension_id)?;
     app.state::<AppState>().mutate(|runtime| {
-        runtime
-            .data
-            .settings
-            .extension_popup_sizes
-            .remove(&extension_id);
-        runtime
-            .data
-            .settings
-            .extension_popup_windows
-            .remove(&extension_id);
+        runtime.data.settings.forget_popup(&extension_id);
     })?;
     require_unlocked(&app)?;
     recreate_tab_webviews(&app).await?;
@@ -777,14 +773,12 @@ async fn show_extension_popup(
         .extension_popup_windows
         .contains(&extension_id);
     let lifetime = app.state::<windowing::PopupGeneration>();
-    let generation = lifetime.request();
-    #[cfg(windows)]
-    if !windowed {
-        if let Err(error) = windowing::watch_popup_outside_clicks(&main, generation) {
-            // 普通窗口不监听点外；弹窗监听失败仍可用关闭窗口或隐藏主窗收起。
-            eprintln!("扩展面板无法监听外部点击：{error}");
-        }
-    }
+    let generation = lifetime.begin_request(windowed, |generation| {
+        #[cfg(windows)]
+        return windowing::watch_popup_outside_clicks(&main, generation);
+        #[cfg(not(windows))]
+        Ok(())
+    });
     let result = async {
         extensions::ensure_loaded(&app).await?;
         if !windowing::popup_can_show(&app, generation) {
@@ -832,13 +826,21 @@ async fn show_extension_popup(
         static OPEN_LOCK: tauri::async_runtime::Mutex<()> =
             tauri::async_runtime::Mutex::const_new(());
         let _open = OPEN_LOCK.lock().await;
-        if !windowing::popup_can_show(&app, generation) || !lifetime.activate(generation) {
+        if !windowing::popup_can_show(&app, generation) {
             return Ok(());
         }
-        if let Some(popup) = app.get_webview_window("extension-popup") {
-            // 弹窗 WebView 在被拦截导航或渲染器异常后会停留不可恢复的白屏状态，
-            // 复用旧窗口必然携带旧状态；每次销毁重建最可靠。
-            popup.destroy().map_err(|error| error.to_string())?;
+        let previous = app.get_webview_window("extension-popup");
+        let wait_for_removal = previous.is_some();
+        if !lifetime.replace_previous(generation, || {
+            // 旧 WebView 可能停在白屏状态，不能直接复用。
+            if let Some(popup) = previous {
+                popup.destroy().map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        })? {
+            return Ok(());
+        }
+        if wait_for_removal {
             // destroy 走事件循环异步移除；标签未释放时重建会报 already exists。
             for _ in 0..50 {
                 if app.get_webview_window("extension-popup").is_none() {
@@ -907,10 +909,7 @@ async fn show_extension_popup(
         let on_load = presentation.clone();
         builder = builder.visible(false).on_page_load(move |popup, payload| {
             // 扩展页脚本完成前窗口是白的；about:blank 和加载开始都不能显示。
-            let url = payload.url().as_str();
-            if payload.event() != tauri::webview::PageLoadEvent::Finished
-                || !windowing::popup_document_matches(&expected, url, url)
-            {
+            if !windowing::popup_load_ready(&expected, payload.url(), payload.event()) {
                 return;
             }
             if let Ok(mut state) = on_load.lock() {
@@ -991,15 +990,14 @@ async fn show_extension_popup(
             popup.navigate(parsed).map_err(|error| error.to_string())
         }
         .await;
-        if setup.is_err() {
-            let still_current = windowing::popup_can_show(&app, generation);
-            app.state::<windowing::PopupGeneration>().cancel(generation);
-            let _ = popup.destroy();
-            if !still_current {
-                return Ok(());
-            }
-        }
-        setup
+        lifetime.finish_setup(
+            generation,
+            setup,
+            || windowing::popup_can_show(&app, generation),
+            || {
+                let _ = popup.destroy();
+            },
+        )
     }
     .await;
     // 校验失败只撤销自己的请求，不影响仍然可收起的旧面板。
@@ -1025,19 +1023,10 @@ fn set_extension_popup_window(
     }
     let state = app.state::<AppState>();
     state.mutate(|runtime| {
-        if enabled {
-            runtime
-                .data
-                .settings
-                .extension_popup_windows
-                .insert(extension_id);
-        } else {
-            runtime
-                .data
-                .settings
-                .extension_popup_windows
-                .remove(&extension_id);
-        }
+        runtime
+            .data
+            .settings
+            .set_popup_window(extension_id, enabled);
     })?;
     emit_snapshot(&app);
     Ok(state.snapshot())
@@ -1492,6 +1481,10 @@ impl tauri::plugin::Plugin<tauri::Wry> for NativeFileDialogs {
     }
 }
 
+fn restore_window_state(label: &str) -> bool {
+    label == "main"
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     apply_cdp_browser_env();
@@ -1502,7 +1495,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 // 只恢复主窗口，避免插件把隐藏宿主显示出来或覆盖扩展弹窗尺寸。
-                .with_filter(|label| label == "main")
+                .with_filter(restore_window_state)
                 .build(),
         )
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -1594,5 +1587,29 @@ pub fn run() {
     if let Err(error) = run_result {
         eprintln!("QuickPane 启动失败: {error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+    use tauri::plugin::Plugin;
+
+    #[test]
+    fn only_main_window_is_restored() {
+        assert!(restore_window_state("main"));
+        for label in [
+            "menu",
+            "extension-popup",
+            "extension-host-123",
+            "main-preview",
+        ] {
+            assert!(!restore_window_state(label));
+        }
+    }
+
+    #[test]
+    fn file_picker_leaves_native_script_dialogs_alone() {
+        assert!(NativeFileDialogs.initialization_script_2().is_none());
     }
 }

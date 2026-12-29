@@ -197,6 +197,21 @@ pub struct Settings {
     pub tab_hibernation_minutes: u32,
 }
 
+impl Settings {
+    pub fn set_popup_window(&mut self, id: String, enabled: bool) {
+        if enabled {
+            self.extension_popup_windows.insert(id);
+        } else {
+            self.extension_popup_windows.remove(&id);
+        }
+    }
+
+    pub fn forget_popup(&mut self, id: &str) {
+        self.extension_popup_windows.remove(id);
+        self.extension_popup_sizes.remove(id);
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -597,6 +612,32 @@ pub fn display_title_from_url(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn popup_preferences_survive_reload_and_uninstall_only_clears_one_extension() {
+        let mut settings = Settings::default();
+        let size = PopupSize {
+            width: 480.0,
+            height: 360.0,
+        };
+        for id in ["a", "b"] {
+            settings.set_popup_window(id.into(), true);
+            settings.extension_popup_sizes.insert(id.into(), size);
+        }
+        settings.set_popup_window("a".into(), false);
+        assert!(!settings.extension_popup_windows.contains("a"));
+        assert_eq!(settings.extension_popup_sizes["a"], size);
+        settings.set_popup_window("a".into(), true);
+
+        let json = serde_json::to_string(&settings).unwrap();
+        let mut saved: Settings = serde_json::from_str(&json).unwrap();
+        assert!(saved.extension_popup_windows.contains("a"));
+        saved.forget_popup("a");
+        assert!(!saved.extension_popup_windows.contains("a"));
+        assert!(!saved.extension_popup_sizes.contains_key("a"));
+        assert!(saved.extension_popup_windows.contains("b"));
+        assert_eq!(saved.extension_popup_sizes["b"], size);
+    }
 
     #[test]
     fn default_data_contains_a_new_tab() {

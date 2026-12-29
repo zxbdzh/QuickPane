@@ -496,7 +496,22 @@ impl Drop for PopupWatcher {
 struct PopupWatcher;
 
 impl PopupGeneration {
-    pub fn request(&self) -> u64 {
+    pub fn begin_request(
+        &self,
+        windowed: bool,
+        watch: impl FnOnce(u64) -> Result<(), String>,
+    ) -> u64 {
+        let generation = self.request();
+        // 监听必须早于异步加载，但监听失败不应阻止用户打开扩展。
+        if !windowed {
+            if let Err(error) = watch(generation) {
+                eprintln!("扩展面板无法监听外部点击：{error}");
+            }
+        }
+        generation
+    }
+
+    fn request(&self) -> u64 {
         let mut lifetime = self.0.lock().unwrap();
         lifetime.next = lifetime.next.wrapping_add(1);
         let generation = lifetime.next;
@@ -509,7 +524,20 @@ impl PopupGeneration {
         generation
     }
 
-    pub fn activate(&self, generation: u64) -> bool {
+    pub fn replace_previous(
+        &self,
+        generation: u64,
+        destroy_previous: impl FnOnce() -> Result<(), String>,
+    ) -> Result<bool, String> {
+        if !self.activate(generation) {
+            return Ok(false);
+        }
+        // destroy 可能触发旧窗口的回调，必须在释放生命周期锁之后执行。
+        destroy_previous()?;
+        Ok(true)
+    }
+
+    fn activate(&self, generation: u64) -> bool {
         let mut lifetime = self.0.lock().unwrap();
         if !lifetime
             .pending
@@ -601,6 +629,25 @@ impl PopupGeneration {
         lifetime.active.take();
     }
 
+    pub fn finish_setup(
+        &self,
+        generation: u64,
+        result: Result<(), String>,
+        can_show: impl FnOnce() -> bool,
+        destroy: impl FnOnce(),
+    ) -> Result<(), String> {
+        if result.is_err() {
+            let still_current = can_show();
+            self.cancel(generation);
+            destroy();
+            // 已被用户收起的面板仍需清理，但不再报告过期错误。
+            if !still_current {
+                return Ok(());
+            }
+        }
+        result
+    }
+
     pub fn cancel(&self, generation: u64) -> bool {
         self.take(generation).is_some()
     }
@@ -669,7 +716,10 @@ impl PopupPresentation {
         }
     }
 
-    pub fn first_show_size(&mut self, eligible: bool) -> Option<(f64, f64)> {
+    fn first_show_size(&mut self, eligible: bool) -> Option<(f64, f64)> {
+        if !self.loaded {
+            return None;
+        }
         let size = self
             .first_show
             .take()
@@ -699,9 +749,6 @@ pub fn show_prepared_popup(
 ) {
     let eligible = popup_can_show(popup.app_handle(), generation);
     let prepared = presentation.lock().ok().and_then(|mut state| {
-        if !state.loaded {
-            return None;
-        }
         let (manual, windowed) = (state.manual, state.windowed);
         state
             .first_show_size(eligible)
@@ -1404,6 +1451,15 @@ mod popup_dialogs {
 #[cfg(windows)]
 pub use popup_dialogs::install as install_popup_dialogs;
 
+pub fn popup_load_ready(
+    expected: &url::Url,
+    url: &url::Url,
+    event: tauri::webview::PageLoadEvent,
+) -> bool {
+    event == tauri::webview::PageLoadEvent::Finished
+        && popup_document_matches(expected, url.as_str(), url.as_str())
+}
+
 pub fn popup_document_matches(expected: &url::Url, source: &str, current: &str) -> bool {
     let normalized = |value: &str| {
         url::Url::parse(value).ok().map(|mut u| {
@@ -1595,12 +1651,94 @@ mod popup_tests {
     use super::*;
 
     #[test]
+    fn popup_waits_for_the_expected_extension_document_to_finish() {
+        use tauri::webview::PageLoadEvent::{Finished, Started};
+        let page = url::Url::parse("chrome-extension://abc/popup.html").unwrap();
+        let blank = url::Url::parse("about:blank").unwrap();
+        assert!(!popup_load_ready(&page, &blank, Finished));
+        assert!(!popup_load_ready(&page, &page, Started));
+        assert!(popup_load_ready(&page, &page, Finished));
+    }
+
+    #[test]
+    fn popup_watches_during_preparation_and_tolerates_missing_hooks() {
+        let lifetime = PopupGeneration::default();
+        let mut watched = None;
+        let first = lifetime.begin_request(false, |id| {
+            watched = Some(id);
+            assert!(lifetime.can_show(id, true, false));
+            Err("监听不可用".into())
+        });
+        assert_eq!(watched, Some(first));
+        assert!(lifetime.activate(first));
+        let next = lifetime.begin_request(true, |_| panic!("普通窗口不监听点外"));
+        assert!(lifetime.can_show(first, true, false));
+        assert!(lifetime.can_show(next, true, false));
+        lifetime.invalidate();
+        for id in [first, next] {
+            assert!(!lifetime.can_show(id, true, false));
+        }
+    }
+
+    #[test]
+    fn popup_reopens_fresh_only_when_the_replacement_is_current() {
+        let lifetime = PopupGeneration::default();
+        let first = lifetime.request();
+        assert!(lifetime.activate(first));
+        let stale = lifetime.request();
+        let next = lifetime.request();
+        assert!(!lifetime
+            .replace_previous(stale, || panic!("过期请求不能销毁当前面板"))
+            .unwrap());
+        assert!(lifetime.can_show(first, true, false));
+        let mut destroyed = false;
+        assert!(lifetime
+            .replace_previous(next, || {
+                destroyed = true;
+                // 旧窗口的销毁事件可能同步回调，不应取消替代它的新窗口。
+                assert!(!lifetime.cancel(first));
+                Ok(())
+            })
+            .unwrap());
+        assert!(destroyed);
+        assert!(lifetime.can_show(next, true, false));
+    }
+
+    #[test]
+    fn popup_setup_error_destroys_only_the_failed_window_and_silences_stale_errors() {
+        let lifetime = PopupGeneration::default();
+        for current in [true, false] {
+            let id = lifetime.request();
+            assert!(lifetime.activate(id));
+            if !current {
+                lifetime.cancel(id);
+            }
+            let mut destroyed = false;
+            let result = lifetime.finish_setup(
+                id,
+                Err("初始化失败".into()),
+                || lifetime.can_show(id, true, false),
+                || destroyed = true,
+            );
+            assert!(destroyed);
+            assert!(!lifetime.can_show(id, true, false));
+            assert_eq!(result.is_err(), current);
+        }
+        let id = lifetime.request();
+        lifetime
+            .finish_setup(id, Ok(()), || true, || panic!("成功时不能销毁面板"))
+            .unwrap();
+        assert!(lifetime.can_show(id, true, false));
+    }
+
+    #[test]
     fn popup_first_show_prefers_measured_size_and_only_shows_once() {
         let fallback = (800.0, 600.0);
         let mut popup = PopupPresentation::new(fallback, false, false);
         // 加载完成前的测量只缓存，不改窗口。
         assert_eq!(popup.measure((240.0, 180.0)), None);
         assert_eq!(popup.measure((330.0, 210.0)), None);
+        assert_eq!(popup.first_show_size(true), None);
         popup.loaded();
         // 就绪后按最后一次隐藏期测量首显，而不是先闪一帧兜底大窗。
         assert_eq!(popup.first_show_size(true), Some((330.0, 210.0)));
@@ -1608,15 +1746,14 @@ mod popup_tests {
         assert_eq!(popup.measure((400.0, 260.0)), Some((400.0, 260.0)));
         assert_eq!(popup.first_show_size(true), None);
         // 未量到内容时退回兜底尺寸。
-        assert_eq!(
-            PopupPresentation::new(fallback, false, false).first_show_size(true),
-            Some(fallback)
-        );
+        let mut unmeasured = PopupPresentation::new(fallback, false, false);
+        unmeasured.loaded();
+        assert_eq!(unmeasured.first_show_size(true), Some(fallback));
         // 请求在显示前失效则不再出现。
-        assert_eq!(
-            PopupPresentation::new(fallback, false, false).first_show_size(false),
-            None
-        );
+        let mut cancelled = PopupPresentation::new(fallback, false, false);
+        cancelled.loaded();
+        assert_eq!(cancelled.first_show_size(false), None);
+        assert_eq!(cancelled.first_show_size(true), None);
     }
 
     #[test]
