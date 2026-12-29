@@ -18,10 +18,13 @@ import { Button } from "./ui/button";
 import { Switch } from "./ui/switch";
 
 /** 扩展管理页：安装/启停/卸载/固定未打包的 Chrome/Edge 扩展。 */
-function ExtensionsPage({ run, onOpen, pinnedIds, applySnapshot }: {
+function ExtensionsPage({ run, onOpen, pinnedIds, popupSizes, popupWindowIds, onSetPopupWindow, applySnapshot }: {
   run: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   onOpen: (extensionId: string, anchor: PopupAnchor) => void;
   pinnedIds: string[];
+  popupSizes: Record<string, { width: number; height: number }>;
+  popupWindowIds: string[];
+  onSetPopupWindow: (extensionId: string, enabled: boolean) => Promise<void>;
   applySnapshot: (value: AppSnapshot) => void;
 }) {
   const [extensions, setExtensions] = useState<BrowserExtension[] | null>(null);
@@ -144,6 +147,35 @@ function ExtensionsPage({ run, onOpen, pinnedIds, applySnapshot }: {
               {extension.optionsUrl && extension.enabled && !extension.loadError && !extension.builtin && (
                 <Button variant="ghost" size="sm" onClick={() => void run(() => api.openExtensionOptions(extension.id)).then(next => { if (next) applySnapshot(next); })}>
                   设置
+                </Button>
+              )}
+              {extension.popupUrl && !extension.builtin && extension.enabled && !extension.loadError && (
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="text-xs text-muted-foreground">以普通窗口打开（下次打开生效）</span>
+                  <Switch
+                    checked={popupWindowIds.includes(extension.id)}
+                    aria-label={`以普通窗口打开 ${extension.name}`}
+                    disabled={pendingAction !== null}
+                    onCheckedChange={(enabled) => {
+                      setPendingAction(extension.id);
+                      void onSetPopupWindow(extension.id, enabled).finally(() => setPendingAction(null));
+                    }}
+                  />
+                </div>
+              )}
+              {popupSizes[extension.id] && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={pendingAction !== null}
+                  onClick={() => {
+                    setPendingAction(extension.id);
+                    void run(() => api.resetExtensionPopupSize(extension.id)).then(next => {
+                      if (next) applySnapshot(next);
+                    }).finally(() => setPendingAction(null));
+                  }}
+                >
+                  恢复自适应尺寸
                 </Button>
               )}
               <Button
